@@ -262,3 +262,7 @@ a.rowlink { color: var(--ink); text-decoration: none; } a.rowlink:hover { text-d
   .drawer { width: 100vw; } .filters { padding: 10px; } .filters .f-grow { flex-basis: 100%; }
   .clip { max-width: 200px; }
 }
+.warn-t { color: var(--warn); font-size: 13px; }
+/* keyboard accessibility: visible focus on every interactive element */
+a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid #8ab4ff; outline-offset: 2px; border-radius: 4px; }
+.skip { position: absolute; left: -9999px; top: 0; background: #8ab4ff; color: #0a0e16; padding: 8px 12px; z-index: 50; border-radius: 0 0 8px 0; } .skip:focus { left: 0; }

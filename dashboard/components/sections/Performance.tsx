@@ -49,15 +49,15 @@ export function Performance({ c }: { c: Ctx }) {
             ))}</tbody></table></div>
         ) : <Empty>No trades yet, so there is nothing to break down.</Empty>}
       </Panel>
-      <Panel title="Source credibility and outcomes" sub="trust = (wins + 1) ÷ (closed + 2)">
+      <Panel title="Source credibility and outcomes" sub="trust = (wins + 1) ÷ (completed + 2)">
         {perf.bySource.length ? (
-          <div className="scroll"><table className="dt"><thead><tr><th>Source</th><th className="r">Trust</th><th className="r">Closed</th><th className="r">Wins</th><th className="r">Evaluated</th><th className="r">Buys</th><th className="r">Rejected</th><th>Sample</th></tr></thead>
+          <div className="scroll"><table className="dt"><thead><tr><th>Source</th><th className="r">Trust</th><th className="r">Evaluated</th><th className="r">Approved buys</th><th className="r">Dry-run (no order)</th><th className="r">{demo ? "Simulated orders" : "Paper orders placed"}</th><th className="r">Rejected</th><th className="r">Completed trades</th><th className="r">Wins</th><th>Sample</th></tr></thead>
             <tbody>{perf.bySource.map((r) => (
-              <tr key={r.source}><td><b>{r.source}</b></td><td className="r">{r.trust !== null ? r.trust.toFixed(2) : "0.50 (neutral)"}</td><td className="r">{r.closed}</td><td className="r">{r.wins}</td><td className="r">{r.evaluated}</td><td className="r">{r.buys}</td><td className="r">{r.rejected}</td>
-                <td>{r.closed >= 5 ? <Chip tone="ok">Usable</Chip> : <Chip tone="idle">Too few closed trades</Chip>}</td></tr>
+              <tr key={r.source}><td><b>{r.source}</b></td><td className="r">{r.trust !== null ? r.trust.toFixed(2) : "0.50 (neutral)"}</td><td className="r">{r.evaluated}</td><td className="r">{r.approved}</td><td className="r">{r.dry}</td><td className="r">{r.placed}</td><td className="r">{r.rejected}</td><td className="r">{r.completed}</td><td className="r">{r.wins}</td>
+                <td>{r.completed >= 5 ? <Chip tone="ok">Usable</Chip> : <Chip tone="idle">Too few closed trades</Chip>}</td></tr>
             ))}</tbody></table></div>
         ) : <Empty>No source has been evaluated yet.</Empty>}
-        <p className="fine">Trust moves only when a trade closes, so with few trades it mostly reflects the neutral starting value.</p>
+        <p className="fine">Approved buys passed every guardrail; they split into dry-run approvals (no order) and orders placed. Only completed (closed) trades move trust, so with few trades it mostly reflects the neutral starting value. Dry-run decisions are never counted as paper buys.</p>
       </Panel>
     </>
   );

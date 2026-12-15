@@ -10,9 +10,9 @@ import { DEMO_NOW, DEMO_TABS } from "../lib/demo";
 import { analyze } from "../lib/insights";
 import { parseQuery } from "../lib/query";
 
-const PORT = 3461, MOCK = 3462, DEAD = 3463;
+const PORT = 3461, MOCK = 3462, DEAD = 3463, SAMPLE = 3464;
 const LIVE_TRADE = { trade_id: "L1", symbol: "AAPL", side: "buy", qty: "10", price: "100", date_et: "2026-12-14", reason: "live-test-reason", news_url: "https://example.org/x", source: "sec_edgar_8k", confidence: "0.8", status: "open" };
-let hits = 0, mock: http.Server, withMock: ChildProcess, noEnv: ChildProcess, dead: ChildProcess;
+let hits = 0, mock: http.Server, withMock: ChildProcess, noEnv: ChildProcess, dead: ChildProcess, sampleProd: ChildProcess;
 const get = async (port: number, path: string) => {
   const r = await fetch(`http://localhost:${port}/${path}`, { redirect: "manual" });
   return { status: r.status, html: await r.text() };
@@ -31,9 +31,11 @@ before(async () => {
   withMock = start(PORT, { APPS_SCRIPT_URL: `http://localhost:${MOCK}`, APPS_SCRIPT_TOKEN: "test-token" });
   noEnv = start(PORT + 10, {});
   dead = start(DEAD, { APPS_SCRIPT_URL: "http://localhost:1", APPS_SCRIPT_TOKEN: "x" });
-  await Promise.all([waitUp(PORT), waitUp(PORT + 10), waitUp(DEAD)]);
+  // a production build started WITH the sample switches set: they must be ignored
+  sampleProd = start(SAMPLE, { APPS_SCRIPT_URL: `http://localhost:${MOCK}`, APPS_SCRIPT_TOKEN: "test-token", UI_SAMPLE_DATA: "1", UI_SAMPLE_NOW: "2031-01-01T15:00:00Z" });
+  await Promise.all([waitUp(PORT), waitUp(PORT + 10), waitUp(DEAD), waitUp(SAMPLE)]);
 });
-after(() => { for (const p of [withMock, noEnv, dead]) p?.kill(); mock?.close(); });
+after(() => { for (const p of [withMock, noEnv, dead, sampleProd]) p?.kill(); mock?.close(); });
 
 const DEMO_URLS = ["?view=summary&mode=demo", "?view=full&mode=demo", ...Array.from({ length: 14 }, (_, i) => `?view=family&family=${i + 1}&mode=demo`)];
 
@@ -236,4 +238,48 @@ test("live empty overview is informative, not broken, and links onward", async (
 
 test("legacy URLs keep working: summary, full and all 14 live family views", async () => {
   for (const u of ["?view=summary", "?view=full", ...Array.from({ length: 14 }, (_, i) => `?view=family&family=${i + 1}`)]) assert.equal((await get(PORT, u)).status, 200, u);
+});
+
+test("production Live ignores UI_SAMPLE_DATA/UI_SAMPLE_NOW: no sample banner and no test clock; Demo still works", async () => {
+  for (const v of ["overview", "operations", "full"]) {
+    const { status, html } = await get(SAMPLE, `?view=${v}`);
+    assert.equal(status, 200, v);
+    const t = text(html);
+    assert.doesNotMatch(t, /SAMPLE DATA for layout testing/, v);
+    assert.doesNotMatch(t, /2031/, `${v}: the test clock must not be used`);
+    assert.doesNotMatch(html, /class="sample"/, v);
+  }
+  assert.match(text((await get(SAMPLE, "?view=overview&mode=demo")).html), /DEMO MODE · SAMPLE DATA/);
+});
+
+test("keyboard access: skip link, labelled controls, close links and real links for every row", async () => {
+  const dec = (await get(PORT, `?view=decisions&d=${rec("ORCL").id}&mode=demo`)).html;
+  assert.match(dec, /<a class="skip" href="#content">Skip to content<\/a>/);
+  assert.match(dec, /<main id="content" tabindex="-1">/);
+  assert.match(dec, /aria-label="Close detail panel"/);
+  assert.match(dec, /<nav class="side" aria-label="Sections">/);
+  for (const m of dec.matchAll(/<(input|select)\b[^>]*>/g)) {
+    if (/type="hidden"/.test(m[0])) continue;
+    const before = dec.slice(0, m.index);
+    const lastLabel = before.lastIndexOf("<label"); const lastClose = before.lastIndexOf("</label>");
+    assert.ok(lastLabel > lastClose, `form control without a wrapping label: ${m[0].slice(0, 80)}`);
+  }
+  assert.ok(!/<tr[^>]*onclick/i.test(dec), "rows are not click-only: each has a real link");
+  const rows = [...dec.matchAll(/<tr class="[^"]*">([\s\S]*?)<\/tr>/g)];
+  assert.ok(rows.length >= 10);
+  for (const r of rows) assert.match(r[1], /<a [^>]*href="\?view=decisions&amp;/);
+});
+
+test("trade drawer separates the actual fill from the unrecorded estimate", async () => {
+  const t = text((await get(PORT, `?view=trades&t=${rec("MSFT").tradeId}&mode=demo`)).html);
+  assert.match(t, /Estimated order amount Not recorded/); assert.match(t, /Simulated fill amount \$4,800\.00/);
+  assert.doesNotMatch(t, /Fill above \$5,000/);
+  const d = text((await get(PORT, `?view=decisions&d=${rec("MSFT").id}&mode=demo`)).html);
+  assert.match(d, /Execution/); assert.match(d, /Estimated order amount Not recorded/); assert.match(d, /Pre-trade approval Approved by the worker/);
+  assert.doesNotMatch(d, /is within \$5,000/);
+});
+
+test("source analytics table shows separate approved, dry-run, placed and completed columns", async () => {
+  const t = text((await get(PORT, "?view=performance&mode=demo")).html);
+  for (const h of ["Approved buys", "Dry-run \\(no order\\)", "Simulated orders", "Completed trades"]) assert.match(t, new RegExp(h));
 });

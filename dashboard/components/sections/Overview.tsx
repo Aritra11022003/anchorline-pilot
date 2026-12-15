@@ -64,7 +64,8 @@ export function Overview({ c }: { c: Ctx }) {
         <Panel title="Today" sub={`trading date ${s.today} ET`}>
           <ul className="today">
             <li><a href={h("decisions", { from: s.today, to: s.today })}><b>{act.evaluated}</b>news items evaluated</a></li>
-            <li><a href={h("decisions", { from: s.today, to: s.today, outcome: "executed" })}><b>{act.buys}</b>{demo ? "simulated orders" : "buys"}</a></li>
+            <li><a href={h("decisions", { from: s.today, to: s.today, outcome: "executed" })}><b>{act.orders}</b>{demo ? "simulated orders" : "paper orders placed"}</a></li>
+            {act.dry > 0 && <li><a href={h("decisions", { from: s.today, to: s.today, outcome: "dry" })}><b>{act.dry}</b>dry-run approvals (no order)</a></li>}
             <li><a href={h("decisions", { from: s.today, to: s.today, outcome: "rejected" })}><b>{act.rejected}</b>rejected by rules</a></li>
             <li><a href={h("trades", { tab: "closed" })}><b>{act.exits}</b>exits</a></li>
             <li><a href={h("operations")}><b>{act.errors}</b>errors (24 h)</a></li>

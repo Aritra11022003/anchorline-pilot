@@ -1,6 +1,6 @@
 import { money, pct } from "../../lib/compute";
 import type { Ctx } from "../../lib/ctx";
-import { filterTrades, sortRows, type TradeRec } from "../../lib/derive";
+import { executionOf, filterTrades, sortRows, type TradeRec } from "../../lib/derive";
 import { keep, makeHref } from "../../lib/query";
 import { Chip, DataTable, Drawer, Empty, Field, FilterBar, Panel, Trace, arrow, cls, sign, type Col, type Step } from "../ui";
 
@@ -65,11 +65,12 @@ function TradeDrawer({ c, t, closeHref }: { c: Ctx; t: TradeRec; closeHref: stri
   const steps: Step[] = [
     { label: "News evidence", state: t.url ? "done" : "none", text: t.url ? `${t.host} via ${t.source || "unknown source"}` : "No link recorded", href: t.url ? h("intelligence", { q: t.symbol }) : undefined },
     { label: "Model decision", state: rec ? "done" : "none", text: rec ? `${rec.action.toUpperCase()} at ${rec.confidence !== null ? Math.round(rec.confidence * 100) : "?"}% confidence` : "Decision row not found for this trade", href: rec ? h("decisions", { d: rec.id }) : undefined },
-    { label: "Guardrails", state: "done", text: "All hard guardrails passed (the order exists)" },
+    { label: "Guardrails", state: "done", text: "Pre-trade guardrails approved (the order exists); the fill is shown separately" },
     { label: c.demo ? "Simulated order" : "Paper order", state: "done", text: c.demo ? "Simulated, fictional order (no broker)" : "Filled on the Alpaca paper account" },
     { label: "Trade", state: "done", text: `${t.status === "open" ? "Open" : "Closed"} since ${t.entryDate} ET` },
   ];
   const v = pnlOf(t);
+  const ex = executionOf("executed", t.notional);
   return (
     <Drawer title={`${t.symbol} trade`} sub={`${t.qty} @ ${money(t.entryPrice)} · entered ${t.entryDate} ET`} closeHref={closeHref}>
       <p className="stage-row">{t.status === "open" ? <Chip tone="info">Open</Chip> : <Chip tone="idle">Closed: {exitText(t) || "closed"}</Chip>}{c.demo && <Chip tone="demo">Simulated trade</Chip>}</p>
@@ -79,7 +80,8 @@ function TradeDrawer({ c, t, closeHref }: { c: Ctx; t: TradeRec; closeHref: stri
       <dl className="kv">
         <Field k="Quantity">{t.qty}</Field>
         <Field k="Entry price">{money(t.entryPrice)}</Field>
-        <Field k="Cost">{money(t.notional)}</Field>
+        <Field k="Estimated order amount">Not recorded</Field>
+        <Field k={c.demo ? "Simulated fill amount" : "Actual fill amount"}>{money(t.notional)} {ex.overLimit && <Chip tone="warn">Fill above $5,000</Chip>}</Field>
         {t.status === "open" ? (
           <>
             <Field k="Market value">{t.marketValue ? money(t.marketValue) : "Awaiting the next snapshot"}</Field>
@@ -98,6 +100,7 @@ function TradeDrawer({ c, t, closeHref }: { c: Ctx; t: TradeRec; closeHref: stri
         <Field k="Source">{t.source || "unknown"}{t.trust !== null ? ` (trust ${t.trust.toFixed(2)})` : ""}</Field>
         <Field k="Evidence">{t.url ? <a href={t.url} target="_blank" rel="noreferrer">{c.demo ? "Illustrative link, no real filing" : t.host}</a> : "No link recorded"}</Field>
       </dl>
+      <p className={ex.overLimit ? "why warn-t" : "fine"}>{ex.note}</p>
       <h3>Rationale</h3>
       <p className="why">{t.reason || "No reason recorded."}</p>
     </Drawer>

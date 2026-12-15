@@ -4,6 +4,14 @@ export type Tabs = { trades: Row[]; decisions: Row[]; reports: Row[]; costs: Row
 /** Result of a Live load. `fetchedAt` is when the sheet was actually read (epoch ms), never the render time. */
 export type Loaded = { tabs: Tabs | null; error: string | null; fetchedAt: number | null; cached: boolean };
 
+/**
+ * Live-data cache: a best-effort, in-memory cache that lives inside ONE server process (one serverless instance or one
+ * `next start`). It is NOT a shared or global cache: other instances, cold starts and redeploys each start empty and
+ * read the sheet themselves, so a cache hit is never guaranteed (cross-instance hits are not guaranteed). It only trims repeated reads that reach the same warm
+ * instance within 30 s. No external cache service is involved.
+ * Only successful, valid reads are stored; failures are never cached; concurrent requests share one read; the
+ * timestamp reported to the page is when the sheet was actually read.
+ */
 export const LIVE_CACHE_TTL_MS = 30_000;
 
 // Server-side only: the Apps Script token never reaches the browser.

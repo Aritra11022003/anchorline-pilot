@@ -11,7 +11,9 @@ export function riskRules(c: Ctx): Rule[] {
   const { s } = c;
   const set = s.settings;
   const buys = c.trades;
-  const maxBuy = buys.reduce((m, t) => Math.max(m, t.notional), 0);
+  const maxBuy = Math.round(buys.reduce((m, t) => Math.max(m, t.notional), 0) * 100) / 100;
+  const driftBy = Math.round((maxBuy - 5000) * 100) / 100;
+  const sizeRejected = c.recs.filter((r) => r.checks.some((k) => k.id === "size" && k.state === "fail")).length;
   const slots = Math.max(0, Math.floor((s.cash - 20000) / 5000));
   const nearest = s.positionViews.filter((p) => p.stopGapPp !== undefined).sort((a, b) => a.stopGapPp! - b.stopGapPp!)[0];
   const dupOpen = new Set(s.positionViews.map((p) => p.symbol)).size !== s.positionViews.length;
@@ -21,9 +23,10 @@ export function riskRules(c: Ctx): Rule[] {
     { name: "Cash reserve ≥ $20,000", tone: s.cash < 20000 ? "bad" : s.cash < 25000 ? "warn" : "ok", status: s.cash < 20000 ? "Breached" : s.cash < 25000 ? "Close" : "Healthy",
       now: money(s.cash), room: s.cash >= 20000 ? `${money(s.cash - 20000)} headroom, room for ${slots} more $5,000 buy(s)` : `${money(20000 - s.cash)} short`,
       means: "A buy that would take cash below $20,000 is rejected. When headroom is under $5,000 the system cannot open new positions until an exit frees cash." },
-    { name: "Maximum buy $5,000", tone: maxBuy > 5100 ? "bad" : maxBuy > 5000 ? "warn" : "ok", status: maxBuy > 5100 ? "Breached" : maxBuy > 5000 ? "Fill drift" : "Within limit",
-      now: buys.length ? `Largest recorded buy ${money(maxBuy)}` : "No buys yet", room: maxBuy > 5000 && maxBuy <= 5100 ? "Orders are sized to $5,000 from a price estimate; the fill price came in slightly higher (within 2%)" : "Each order is sized to at most $5,000",
-      means: "Position size is fixed, so one idea can never put more than $5,000 at risk of the −8% stop (about $400)." },
+    { name: "Maximum buy $5,000", tone: maxBuy > 5000 ? "warn" : "ok", status: maxBuy > 5000 ? "Fill above $5,000" : "Fills within limit",
+      now: buys.length ? `Largest actual fill ${money(maxBuy)}` : "No fills yet",
+      room: maxBuy > 5000 ? `${money(driftBy)} above the limit. Fill drift after pre-trade approval, reported separately from guardrail breaches; the pre-trade estimate was not recorded` : `${sizeRejected} proposed buy(s) rejected pre-trade for size`,
+      means: "The limit is applied to the worker’s pre-trade estimate. The broker fill can come in slightly higher, so actual fills are listed here as facts, never as proof the limit held." },
     { name: "Single stock ≤ 10% of portfolio", tone: s.largest > 0.1 ? "bad" : s.largest >= 0.08 ? "warn" : "ok", status: s.largest > 0.1 ? "Breached" : s.largest >= 0.08 ? "Close" : "Healthy",
       now: `Largest ${pct(s.largest)}`, room: `${pct(Math.max(0, 0.1 - s.largest))} of the portfolio before the cap`,
       means: "A buy that would take one symbol above 10% of portfolio value is rejected." },

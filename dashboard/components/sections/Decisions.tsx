@@ -16,7 +16,7 @@ export function traceFor(c: Ctx, r: Rec): Step[] {
     { label: "News evidence", state: r.url ? "done" : "none", text: r.url ? `${r.host || "link"} via ${r.source || "unknown source"}` : "No link recorded", href: r.url ? h("intelligence", { q: r.symbol }) : undefined },
     { label: "Model decision", state: "done", text: `${r.action.toUpperCase()}${r.confidence !== null ? ` at ${Math.round(r.confidence * 100)}% confidence` : ""}` },
     { label: "Guardrails", state: r.kind === "notbuy" ? "none" : r.kind === "blocked" || r.kind === "lowconf" ? "stop" : "done",
-      text: r.kind === "notbuy" ? "Not needed: no buy proposed" : r.kind === "blocked" || r.kind === "lowconf" ? `Stopped: ${r.verdict}` : "All hard guardrails passed" },
+      text: r.kind === "notbuy" ? "Not needed: no buy proposed" : r.kind === "blocked" || r.kind === "lowconf" ? `Stopped: ${r.verdict}` : "Pre-trade guardrails approved (the fill is checked separately)" },
     { label: placed ? (c.demo ? "Simulated order" : "Paper order") : "Order", state: placed || r.kind === "dry" ? "done" : r.kind === "notbuy" ? "none" : "stop",
       text: placed ? (c.demo ? "Simulated, fictional order (no broker)" : "Placed on the Alpaca paper account") : r.kind === "dry" ? "Dry run: no order was sent" : r.kind === "notbuy" ? "No order" : "No order was placed" },
     { label: "Trade", state: trade ? "done" : "none", text: trade ? `${trade.symbol} ${trade.status === "open" ? "open" : "closed"} (id ${trade.id})` : placed ? `Trade ${r.tradeId ?? ""} not found in the Trades tab` : "No trade", href: trade ? h("trades", { t: trade.id }) : undefined },
@@ -36,6 +36,26 @@ function EvidenceFields({ url, host, source, trust, ts }: { url: string; host: s
   );
 }
 
+const usd = (n: number) => money(n);
+
+/** Pre-trade approval and the actual fill are separate facts; the estimate is shown only if recorded (it never is). */
+export function ExecutionBlock({ c, r }: { c: Ctx; r: Rec }) {
+  const e = r.execution;
+  return (
+    <>
+      <dl className="kv">
+        <Field k="Pre-trade approval">{r.kind === "executed" || r.kind === "dry" ? "Approved by the worker" : "Not approved"}</Field>
+        <Field k="Estimated order amount">{e.estimate !== null ? usd(e.estimate) : NOT_RECORDED}</Field>
+        <Field k={c.demo ? "Simulated fill amount" : "Actual fill amount"}>
+          {e.fillAmount !== null ? <>{usd(e.fillAmount)} {e.overLimit && <Chip tone="warn">Fill above $5,000</Chip>}</> : e.state === "dry" ? "No fill (dry run)" : e.state === "none" ? "No order, no fill" : "Unknown"}
+        </Field>
+        {e.overLimit && <Field k="Above the limit by">{usd(e.overBy)}</Field>}
+      </dl>
+      <p className={e.overLimit ? "why warn-t" : "fine"}>{e.note}</p>
+    </>
+  );
+}
+
 export function DecisionDrawer({ c, r, closeHref }: { c: Ctx; r: Rec; closeHref: string }) {
   return (
     <Drawer title={`${r.symbol} ${r.action.toUpperCase()}`} sub={`${ist(r.ts)} · trading date ${r.date} ET`} closeHref={closeHref}>
@@ -46,7 +66,9 @@ export function DecisionDrawer({ c, r, closeHref }: { c: Ctx; r: Rec; closeHref:
       <p className="why">{r.reason || "No reason recorded."}</p>
       <h3>News evidence</h3>
       <EvidenceFields url={r.url} host={r.host} source={r.source} trust={r.trust} ts={r.ts} />
-      <h3>Guardrail evaluation</h3>
+      <h3>Execution</h3>
+      <ExecutionBlock c={c} r={r} />
+      <h3>Guardrail evaluation (pre-trade)</h3>
       <Checklist checks={r.checks} />
       <p className="fine">Confidence threshold in force at that time: {r.threshold.toFixed(2)} (hard floor 0.60).</p>
       <h3>Recorded outcome</h3>

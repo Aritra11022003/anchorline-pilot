@@ -14,6 +14,7 @@ import { DEMO_NOW, DEMO_TABS } from "../lib/demo";
 import { ago, ist } from "../lib/format";
 import { analyze, type Insights } from "../lib/insights";
 import { isDemoMode } from "../lib/mode";
+import { sampleSettings } from "../lib/sample";
 import { makeHref, parseQuery, resolveView, type ViewKey } from "../lib/query";
 
 export const dynamic = "force-dynamic";
@@ -56,8 +57,9 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
   const view = resolveView(sp.view);
   const q = parseQuery(sp);
   const family = Math.min(14, Math.max(1, parseInt(sp.family ?? "1", 10) || 1));
-  // UI_SAMPLE_NOW only works together with UI_SAMPLE_DATA=1 (local layout testing); never set in deployments.
-  const sampleNow = !demo && process.env.UI_SAMPLE_DATA === "1" ? process.env.UI_SAMPLE_NOW : undefined;
+  // Sample switches are honoured only in development/test builds (lib/sample.ts); production Live never uses them.
+  const sample = demo ? { on: false } : sampleSettings();
+  const sampleNow = sample.on ? sample.now : undefined;
   const now = demo ? DEMO_NOW : sampleNow ? new Date(sampleNow) : new Date();
   // Demo mode never calls loadTabs(), so it never reads the sheet credentials. Live errors never fall back to demo data.
   const { tabs, error, fetchedAt, cached } = demo ? { tabs: DEMO_TABS, error: null, fetchedAt: null, cached: false } : await loadTabs();
@@ -81,6 +83,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
   } : {};
   return (
     <div className="app">
+      <a className="skip" href="#content">Skip to content</a>
       {!demo && <AutoRefresh />}
       <nav className="side" aria-label="Sections">
         <a className="brand" href={h("overview")}>
@@ -110,7 +113,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
             <a href={makeHref(view, false, famParam)}>Back to Live</a>
           </div>
         )}
-        {!demo && process.env.UI_SAMPLE_DATA === "1" && <div className="sample">SAMPLE DATA for layout testing only. Not real portfolio performance.</div>}
+        {sample.on && <div className="sample">SAMPLE DATA for layout testing only. Not real portfolio performance.</div>}
         <header className="topbar">
           <div className="chips">
             {demo ? <span className="chip c-demo">Demo · fictional</span> : <span className="chip c-info">Paper trading</span>}
@@ -128,7 +131,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
           </div>
         )}
         <PageHead title={title} sub={sub} />
-        <main>
+        <main id="content" tabIndex={-1}>
           {s && c ? (
             view === "overview" ? <Overview c={c} />
             : view === "intelligence" ? <Intelligence c={c} />

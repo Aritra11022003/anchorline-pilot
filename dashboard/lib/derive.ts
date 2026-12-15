@@ -29,13 +29,13 @@ const RULES: { id: string; label: string; match?: RegExp }[] = [
   { id: "price", label: "A valid price is available", match: /no valid price/i },
   { id: "entries", label: "Within the daily entry limit (hard max 4)", match: /daily entry limit/i },
   { id: "dup", label: "No open position in this symbol", match: /already open/i },
-  { id: "size", label: "Order fits the $5,000 maximum buy", match: /\$5,000 order/i },
+  { id: "size", label: "Pre-trade: order estimate fits the $5,000 maximum buy", match: /\$5,000 order/i },
   { id: "cash", label: "Cash stays at or above the $20,000 reserve", match: /below \$20,000/i },
   { id: "exposure", label: "Single stock stays within 10% of the portfolio", match: /10% of portfolio/i },
   { id: "long", label: "Long only (buy side)" },
 ];
 
-export function guardChecks(kind: DecisionView["kind"], action: string, outcome: string, confidence: number | null, threshold: number, trade?: TradeGroup): GuardCheck[] {
+export function guardChecks(kind: DecisionView["kind"], action: string, outcome: string, confidence: number | null, threshold: number, _trade?: TradeGroup): GuardCheck[] {
   const o = outcome.replace(/^rejected: /, "").replace(/^order_failed: ?/, "");
   const allPass = kind === "executed" || kind === "dry";
   const failing = allPass || kind === "notbuy" ? null : RULES.find((r) => r.match?.test(o))?.id ?? "other";
@@ -44,7 +44,7 @@ export function guardChecks(kind: DecisionView["kind"], action: string, outcome:
     if (r.id === "long") return { id: r.id, label: r.label, state: action === "buy" ? "pass" : "na", detail: action === "buy" ? "Only buys are opened; the system never shorts." : "Not a buy." };
     if (allPass) {
       const detail = r.id === "conf" && confidence !== null ? `Confidence ${confidence.toFixed(2)} is at or above ${threshold.toFixed(2)}.`
-        : r.id === "size" && trade?.buy ? `Order value ${(num(trade.buy.qty) * num(trade.buy.price)).toLocaleString("en-US", { style: "currency", currency: "USD" })} is within $5,000.`
+        : r.id === "size" ? "The worker outcome indicates this pre-trade check passed; the exact pre-trade order value was not recorded. The actual fill is shown separately under Execution."
         : "The recorded outcome shows every guardrail passed.";
       return { id: r.id, label: r.label, state: "pass", detail };
     }
@@ -53,13 +53,47 @@ export function guardChecks(kind: DecisionView["kind"], action: string, outcome:
   });
 }
 
+/* ---------------------------------------------------------------- execution */
+
+export const MAX_BUY = 5000;
+const usd = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD" });
+
+/**
+ * Pre-trade guardrail approval and the actual post-fill amount are different facts. The worker sizes an order from a
+ * price estimate and approves it; the broker fill can come in slightly higher. The sheet stores only the fill (qty x
+ * price), never the estimate, so the estimate is reported as not recorded and a high fill is "fill drift", never a
+ * guardrail breach and never "within the limit".
+ */
+export type Execution = {
+  state: "filled" | "dry" | "none" | "missing";
+  estimate: number | null; // pre-trade order amount: never recorded by the worker
+  fillAmount: number | null;
+  overLimit: boolean;
+  overBy: number;
+  note: string;
+};
+
+export function executionOf(kind: DecisionView["kind"], fillAmount: number | null, tradeFound = true): Execution {
+  const cents = fillAmount === null ? null : Math.round(fillAmount * 100) / 100;
+  if (kind === "dry") return { state: "dry", estimate: null, fillAmount: null, overLimit: false, overBy: 0, note: "Dry run: no order was sent and nothing was filled. The worker outcome indicates approval; the exact pre-trade value was not recorded." };
+  if (kind !== "executed") return { state: "none", estimate: null, fillAmount: null, overLimit: false, overBy: 0, note: "No order was placed, so there is no fill." };
+  if (cents === null || !tradeFound) return { state: "missing", estimate: null, fillAmount: null, overLimit: false, overBy: 0, note: "The worker outcome indicates approval, but the matching trade row was not found, so the actual fill is unknown." };
+  const over = Math.round((cents - MAX_BUY) * 100) / 100;
+  return {
+    state: "filled", estimate: null, fillAmount: cents, overLimit: over > 0, overBy: Math.max(0, over),
+    note: over > 0
+      ? `Actual fill ${usd(cents)} is ${usd(over)} above the $5,000 maximum buy. This is fill drift after pre-trade approval, kept separate from a guardrail breach. The worker did not record the pre-trade estimate, so the approved amount cannot be shown.`
+      : `Actual fill ${usd(cents)} is at or below $5,000. The worker outcome indicates pre-trade approval; the exact pre-trade value was not recorded.`,
+  };
+}
+
 /* ---------------------------------------------------------------- decisions */
 
 export type Stage = { label: string; tone: "ok" | "info" | "bad" | "warn" | "idle" };
 export type Rec = {
   id: string; ts: string; date: string; symbol: string; action: string; confidence: number | null; reason: string;
   url: string; host: string; source: string; trust: number | null; outcome: string; kind: DecisionView["kind"]; verdict: string;
-  tradeId?: string; threshold: number; checks: GuardCheck[]; stage: Stage;
+  tradeId?: string; threshold: number; checks: GuardCheck[]; stage: Stage; execution: Execution;
 };
 
 export function thresholdAt(t: Tabs, ts: string): number {
@@ -85,7 +119,8 @@ export function buildRecs(t: Tabs, s: Insights): Rec[] {
     return {
       id: hash(base) + (n > 1 ? `x${n}` : ""), ts: d.ts, date: d.date, symbol: d.symbol, action: d.action, confidence: d.confidence, reason: d.reason,
       url: d.url, host: d.host, source: d.source, trust: d.trust, outcome: d.outcome, kind: d.kind, verdict: d.verdict, tradeId, threshold: th,
-      checks: guardChecks(d.kind, d.action, d.outcome, d.confidence, th, tradeId ? trades.get(tradeId) : undefined), stage,
+      checks: guardChecks(d.kind, d.action, d.outcome, d.confidence, th), stage,
+      execution: (() => { const b = tradeId ? trades.get(tradeId)?.buy : undefined; return executionOf(d.kind, b ? num(b.qty) * num(b.price) : null, !!b); })(),
     };
   });
 }
@@ -145,7 +180,8 @@ export type Perf = {
   avgHold: number | null; best?: TradeRec; worst?: TradeRec; realised: number; unrealised: number;
   series: { label: string; value: number; tip: string; group: string }[];
   bySymbol: { symbol: string; closed: number; wins: number; realised: number; openUnrealised: number }[];
-  bySource: { source: string; trust: number | null; closed: number; wins: number; buys: number; rejected: number; evaluated: number }[];
+  /** approved = buy decisions that passed every guardrail; dry + placed split what happened to them; completed = closed trades. */
+  bySource: { source: string; trust: number | null; evaluated: number; approved: number; dry: number; placed: number; rejected: number; completed: number; wins: number }[];
   target: number; progress: number;
 };
 
@@ -165,7 +201,8 @@ export function buildPerf(s: Insights, trades: TradeRec[], recs: Rec[]): Perf {
   const bySource = [...sources].map((source) => {
     const v = s.trust.get(source);
     const rs = recs.filter((r) => r.source === source);
-    return { source, trust: v?.trust ?? null, closed: v?.closed ?? 0, wins: v?.wins ?? 0, buys: rs.filter((r) => r.kind === "executed" || r.kind === "dry").length, rejected: rs.filter((r) => r.kind === "blocked" || r.kind === "lowconf").length, evaluated: rs.length };
+    const dry = rs.filter((r) => r.kind === "dry").length, placed = rs.filter((r) => r.kind === "executed").length;
+    return { source, trust: v?.trust ?? null, evaluated: rs.length, approved: dry + placed, dry, placed, rejected: rs.filter((r) => r.kind === "blocked" || r.kind === "lowconf").length, completed: v?.closed ?? 0, wins: v?.wins ?? 0 };
   });
   const unrealised = s.positionViews.reduce((a, p) => a + p.unrealisedPl, 0);
   return {
@@ -256,7 +293,9 @@ export function todayActivity(s: Insights, recs: Rec[]) {
   const today = recs.filter((r) => r.date === s.today);
   return {
     evaluated: today.length,
-    buys: today.filter((r) => r.kind === "executed" || r.kind === "dry").length,
+    approved: today.filter((r) => r.kind === "executed" || r.kind === "dry").length,
+    dry: today.filter((r) => r.kind === "dry").length,
+    orders: today.filter((r) => r.kind === "executed").length,
     rejected: today.filter((r) => r.kind === "blocked" || r.kind === "lowconf").length,
     noAction: today.filter((r) => r.kind === "notbuy").length,
     exits: s.completed.filter((g) => g.sell?.date_et === s.today).length,

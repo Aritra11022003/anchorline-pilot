@@ -32,4 +32,7 @@ class SheetsClient:
         self._post({"tab": tab, "row": row})
 
     def read(self, tab: str) -> List[Dict[str, Any]]:
-        return self._post({"tab": tab, "action": "read"}).get("rows", [])
+        rows = self._post({"tab": tab, "action": "read"}).get("rows", [])
+        if any(not isinstance(r, dict) for r in rows):
+            raise SheetsError("Apps Script returned rows in the wrong shape; deploy apps_script/Code.gs")
+        return rows

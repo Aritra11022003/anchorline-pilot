@@ -127,7 +127,7 @@ test("demo.ts is isolated: no imports, network, environment, Sheets or broker re
 
 test("page.tsx: demo branch bypasses loadTabs() and live failures never fall back to demo", () => {
   const src = readFileSync(join(root, "app", "page.tsx"), "utf8").replace(/\/\/.*$/gm, "");
-  assert.match(src, /demo \? \{ tabs: DEMO_TABS, error: null \} : await loadTabs\(\)/);
+  assert.match(src, /demo \? \{ tabs: DEMO_TABS, error: null, fetchedAt: null, cached: false \} : await loadTabs\(\)/);
   assert.equal((src.match(/loadTabs\(\)/g) ?? []).length, 1);
   assert.equal((src.match(/DEMO_TABS/g) ?? []).length, 2); // import + the explicit demo branch only
   assert.doesNotMatch(src, /catch[^}]*DEMO/s);

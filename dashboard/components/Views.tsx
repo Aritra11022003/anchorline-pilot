@@ -341,8 +341,22 @@ export function Family({ s, family, now }: { s: Insights; family: number; now: D
         </div>
         <div className="hero-risk">
           <div className="eyebrow">How this is calculated</div>
-          <p className="fine">Every trade is shared equally across the {FAMILIES} families. Family value is portfolio value ÷ {FAMILIES}, and family P&amp;L is trade P&amp;L ÷ {FAMILIES}.</p>
+          <p className="fine">Every trade is shared equally across the {FAMILIES} families. Family value is portfolio value ÷ {FAMILIES}, and family P&amp;L is trade P&amp;L ÷ {FAMILIES}. These are calculated allocations of the single paper portfolio, not separate accounts.</p>
         </div>
+      </div>
+      <div className="grid2 wide-left">
+        <Card title="Your share of the allocation" sub={`each value ÷ ${FAMILIES}`}>
+          <Allocation equity={s.equity / FAMILIES} cash={s.cash / FAMILIES} items={s.positionViews.map((p) => ({ symbol: p.symbol, value: p.marketValue / FAMILIES }))} />
+        </Card>
+        <Card title="Your share of performance" sub={`each value ÷ ${FAMILIES}`}>
+          <dl className="kv">
+            <dt>Realised P&amp;L</dt><dd className={cls(s.realised)}>{sign(s.realised)}{money(s.realised / FAMILIES)}</dd>
+            <dt>Unrealised P&amp;L</dt><dd className={cls(s.positionViews.reduce((a, p) => a + p.unrealisedPl, 0))}>{sign(s.positionViews.reduce((a, p) => a + p.unrealisedPl, 0))}{money(s.positionViews.reduce((a, p) => a + p.unrealisedPl, 0) / FAMILIES)}</dd>
+            <dt>Closed trades</dt><dd>{s.completed.length} ({s.completed.filter((g) => num(g.sell?.pnl) > 0).length} wins, {s.completed.filter((g) => num(g.sell?.pnl) < 0).length} losses)</dd>
+            <dt>Open positions</dt><dd>{s.open.length}</dd>
+          </dl>
+          <p className="fine">Win and loss counts are shared by every family because each family holds the same 1/{FAMILIES} slice of every trade.</p>
+        </Card>
       </div>
       <Card title="Trades in your share" sub={`P&L shown ÷ ${FAMILIES}`}>
         {s.all.length ? (

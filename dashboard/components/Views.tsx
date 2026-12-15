@@ -24,6 +24,8 @@ function Empty({ children }: { children: React.ReactNode }) {
 /* ------------------------------------------------------------------ status */
 
 export function StatusNote({ s, now }: { s: Insights; now: Date }) {
+  if (s.demo)
+    return <div className="note n-demo"><b>Demo mode.</b> Every event, order, position and number on this page is fictional and illustrative. Nothing here is real news, a real filing, a real order or real performance.</div>;
   const quiet = s.quiet.find((q) => q.date === s.today);
   const noTradesToday = s.entriesToday === 0 && !s.completed.some((g) => g.sell?.date_et === s.today);
   if (s.state === "no_run")
@@ -51,7 +53,7 @@ export function Hero({ s }: { s: Insights }) {
   return (
     <div className="hero">
       <div className="hero-main">
-        <div className="eyebrow">Portfolio value (paper)</div>
+        <div className="eyebrow">{s.demo ? "Portfolio value (fictional demo)" : "Portfolio value (paper)"}</div>
         <div className="hero-num">{money(s.equity)}</div>
         <div className={`hero-pnl ${cls(s.pnl)}`}>
           {arrow(s.pnl)} {sign(s.pnl)}{money(s.pnl)} <span>({sign(s.pnl)}{pct(s.pnl / START_VALUE)}) vs {money(START_VALUE)} start</span>
@@ -116,14 +118,15 @@ const KIND: Record<DecisionView["kind"], { label: string; tone: string }> = {
   notbuy: { label: "Not a buy", tone: "idle" },
 };
 
-export function DecisionCard({ d }: { d: DecisionView }) {
-  const k = KIND[d.kind];
+export function DecisionCard({ d, demo = false }: { d: DecisionView; demo?: boolean }) {
+  const k = demo && d.kind === "executed" ? { label: "Simulated order", tone: "ok" } : KIND[d.kind];
   return (
     <article className={`dec k-${k.tone}`}>
       <header>
         <b className="sym">{d.symbol}</b>
         <span className={`chip c-${d.action === "buy" ? "ok" : "idle"}`}>{d.action.toUpperCase()}</span>
         <span className={`chip c-${k.tone}`}>{k.label}</span>
+        {demo && <span className="chip c-demo">Hypothetical event</span>}
         <time>{ist(d.ts)}</time>
       </header>
       <p className="why">{d.reason || "No reason recorded."}</p>
@@ -132,7 +135,7 @@ export function DecisionCard({ d }: { d: DecisionView }) {
           <span className="conf" title="Model confidence"><i><u style={{ width: `${Math.round(d.confidence * 100)}%` }} /></i>{Math.round(d.confidence * 100)}% confidence</span>
         )}
         <span>Source: {d.source || "unknown"}{d.trust !== null ? ` (trust ${d.trust.toFixed(2)})` : ""}</span>
-        {isHttp(d.url) ? <a href={d.url} target="_blank" rel="noreferrer">Evidence: {d.host} ↗</a> : <span>No evidence link</span>}
+        {isHttp(d.url) ? <a href={d.url} target="_blank" rel="noreferrer">{demo ? "Illustrative link, no real filing" : `Evidence: ${d.host}`} ↗</a> : <span>No evidence link</span>}
       </div>
       <details>
         <summary>Checks and evidence</summary>
@@ -149,12 +152,12 @@ export function DecisionCard({ d }: { d: DecisionView }) {
 
 export function DecisionFeed({ s, limit = 12 }: { s: Insights; limit?: number }) {
   if (!s.decisions.length) return <Empty>No evaluated news items yet. Decisions appear here after the first market-hours run reaches Gemini.</Empty>;
-  return <div className="feed">{s.decisions.slice(0, limit).map((d, i) => <DecisionCard key={`${d.ts}-${d.symbol}-${i}`} d={d} />)}</div>;
+  return <div className="feed">{s.decisions.slice(0, limit).map((d, i) => <DecisionCard key={`${d.ts}-${d.symbol}-${i}`} d={d} demo={s.demo} />)}</div>;
 }
 
 /* -------------------------------------------------------------- trade cards */
 
-export function TradeCards({ groups, trust }: { groups: TradeGroup[]; trust: Insights["trust"] }) {
+export function TradeCards({ groups, trust, demo = false }: { groups: TradeGroup[]; trust: Insights["trust"]; demo?: boolean }) {
   if (!groups.length) return <Empty>No trades yet.</Empty>;
   return (
     <div className="feed">
@@ -167,6 +170,7 @@ export function TradeCards({ groups, trust }: { groups: TradeGroup[]; trust: Ins
             <header>
               <b className="sym">{g.symbol}</b>
               <span className={`chip c-${sold ? "idle" : "info"}`}>{sold ? `Closed: ${(sold.exit_reason || "").replace("_", " ")}` : "Open"}</span>
+              {demo && <span className="chip c-demo">Simulated trade</span>}
               {sold && <b className={`pl ${cls(num(sold.pnl))}`}>{arrow(num(sold.pnl))} {sign(num(sold.pnl))}{money(num(sold.pnl))}</b>}
               <time>{b ? `Entered ${b.date_et} ET` : ""}</time>
             </header>
@@ -175,7 +179,7 @@ export function TradeCards({ groups, trust }: { groups: TradeGroup[]; trust: Ins
               {b && <span>{b.qty} @ {money(num(b.price))}{sold ? `, exit ${money(num(sold.price))}` : ""}</span>}
               {b?.confidence && <span>{Math.round(num(b.confidence) * 100)}% confidence</span>}
               <span>Source: {b?.source || "unknown"}{tr ? ` (trust ${tr.trust.toFixed(2)})` : ""}</span>
-              {b && isHttp(b.news_url) ? <a href={b.news_url} target="_blank" rel="noreferrer">Evidence: {hostOf(b.news_url)} ↗</a> : <span>No evidence link</span>}
+              {b && isHttp(b.news_url) ? <a href={b.news_url} target="_blank" rel="noreferrer">{demo ? "Illustrative link, no real filing" : `Evidence: ${hostOf(b.news_url)}`} ↗</a> : <span>No evidence link</span>}
             </div>
           </article>
         );
@@ -226,7 +230,7 @@ export function RiskCentre({ s, now }: { s: Insights; now: Date }) {
 /* ------------------------------------------------------------------ system */
 
 export function SystemPanel({ s, now }: { s: Insights; now: Date }) {
-  const chip = { live: ["Live", "ok"], stale: ["Stale", "bad"], market_closed: ["Market closed", "idle"], no_run: ["No run yet", "idle"] }[s.state];
+  const chip = s.demo ? ["Demo data", "demo"] : { live: ["Live", "ok"], stale: ["Stale", "bad"], market_closed: ["Market closed", "idle"], no_run: ["No run yet", "idle"] }[s.state];
   return (
     <>
       <div className="grid3">
@@ -234,7 +238,7 @@ export function SystemPanel({ s, now }: { s: Insights; now: Date }) {
         <div className="kpi"><div className="eyebrow">Last market-hours run</div><b>{s.lastRun ? ist(s.lastRun.ts) : "none yet"}</b><small>{s.lastRun ? ago(s.lastRun.ts, now) : ""}</small></div>
         <div className="kpi"><div className="eyebrow">Last snapshot</div><b>{s.lastSnap ? ist(s.lastSnap.ts) : "none yet"}</b><small>{s.lastSnap ? ago(s.lastSnap.ts, now) : ""}</small></div>
         <div className="kpi"><div className="eyebrow">Errors, last 24 h</div><b className={s.errors24.length ? "neg" : "pos"}>{s.errors24.length}</b><small>{s.errors24.length ? "see timeline" : "none logged"}</small></div>
-        <div className="kpi"><div className="eyebrow">Mode</div><b>{s.dryRun === null ? "unknown" : s.dryRun ? "Dry run: no orders sent" : "Paper orders enabled"}</b></div>
+        <div className="kpi"><div className="eyebrow">Mode</div><b>{s.demo ? "Simulated: no broker, no real orders" : s.dryRun === null ? "unknown" : s.dryRun ? "Dry run: no orders sent" : "Paper orders enabled"}</b></div>
         <div className="kpi"><div className="eyebrow">Gemini cost</div><b>${s.totalCost.toFixed(4)}</b><small>{s.tokensIn.toLocaleString()} in / {s.tokensOut.toLocaleString()} out tokens</small></div>
       </div>
       <div className="grid2">
@@ -307,7 +311,7 @@ export function Full({ s, now }: { s: Insights; now: Date }) {
       <Hero s={s} />
       <Overview s={s} />
       <Card title="AI decision feed" sub="every evaluated news item, with evidence and guardrail result" id="decisions" wide><DecisionFeed s={s} limit={30} /></Card>
-      <Card title="Trades" sub="reason, evidence and outcome" id="trades" wide><TradeCards groups={s.all} trust={s.trust} /></Card>
+      <Card title="Trades" sub="reason, evidence and outcome" id="trades" wide><TradeCards groups={s.all} trust={s.trust} demo={s.demo} /></Card>
       <h2 className="sect" id="risk">Risk and guardrail centre</h2>
       <RiskCentre s={s} now={now} />
       <h2 className="sect" id="system">System health</h2>
@@ -324,7 +328,7 @@ export function Family({ s, family, now }: { s: Insights; family: number; now: D
   return (
     <>
       <StatusNote s={s} now={now} />
-      <FamilyPicker family={family} count={FAMILIES} />
+      <FamilyPicker family={family} count={FAMILIES} demo={s.demo} />
       <div className="hero">
         <div className="hero-main">
           <div className="eyebrow">Family {family} share of portfolio (1/{FAMILIES})</div>
@@ -356,7 +360,7 @@ export function Family({ s, family, now }: { s: Insights; family: number; now: D
                       <td>{sold ? `${money(num(sold.price))} (${sold.exit_reason})` : g.sell ? "closed" : "open"}</td>
                       <td className={`r ${sold ? cls(num(sold.pnl)) : ""}`}>{sold ? money(num(sold.pnl) / FAMILIES) : "-"}</td>
                       <td className="reason">{g.buy?.reason}</td>
-                      <td>{g.buy && isHttp(g.buy.news_url) ? <a href={g.buy.news_url} target="_blank" rel="noreferrer">news</a> : "-"}</td>
+                      <td>{g.buy && isHttp(g.buy.news_url) ? <a href={g.buy.news_url} target="_blank" rel="noreferrer">{s.demo ? "example" : "news"}</a> : "-"}</td>
                     </tr>
                   );
                 })}

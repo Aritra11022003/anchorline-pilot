@@ -16,6 +16,7 @@ MIN_CASH = 20000.0
 MAX_ENTRIES_PER_DAY = 4
 STOP_LOSS_PCT = -0.08
 HOLD_TRADING_DAYS = 3
+MIN_CONFIDENCE = 0.6  # floor; email may raise the threshold but never lower it below this
 
 
 class GuardrailError(Exception):
@@ -50,8 +51,11 @@ class Verdict:
     reason: str = ""
 
 
-def evaluate_buy(symbol: str, price: float, news_url: Optional[str], ctx: BuyContext) -> Verdict:
+def evaluate_buy(symbol: str, price: float, news_url: Optional[str], ctx: BuyContext,
+                 confidence: float = 1.0, threshold: float = MIN_CONFIDENCE) -> Verdict:
     symbol = (symbol or "").upper()
+    if confidence < max(threshold, MIN_CONFIDENCE):
+        return Verdict(False, reason="confidence %.2f below threshold" % confidence)
     if symbol not in ctx.watchlist:
         return Verdict(False, reason="symbol not on watchlist")
     if symbol not in ctx.active:

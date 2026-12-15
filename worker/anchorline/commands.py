@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from .guardrails import MAX_ENTRIES_PER_DAY
+from .guardrails import MAX_ENTRIES_PER_DAY, MIN_CONFIDENCE
 
 DEFAULT_SETTINGS: Dict[str, Any] = {
     "paused": False,
@@ -115,8 +115,8 @@ def apply_changes(current: Dict[str, Any], parsed: Parsed, watchlist: Set[str]) 
                 new[key] = v
             elif key == "confidence_threshold":
                 v = float(raw)
-                if not 0.5 <= v <= 0.95:
-                    raise ValueError("must be between 0.5 and 0.95")
+                if not MIN_CONFIDENCE <= v <= 0.95:
+                    raise ValueError("must be between 0.6 and 0.95 (0.6 is the hard floor)")
                 new[key] = round(v, 3)
             elif key == "watchlist_subset":
                 syms = [str(s).upper() for s in raw]

@@ -34,7 +34,7 @@ Folders: `worker/` (Python), `dashboard/` (Next.js), `apps_script/Code.gs`, `con
 | Style | long only, no shorting, options, margin or leverage |
 | Quiet days | allowed; the report says why |
 
-Soft settings Karthik can change by email (hard rules cannot): watchlist subset, max entries per day (0-4), confidence threshold (0.5-0.95, default 0.6), report time (UTC hour 12-20, floor to the hour). Commands: `PAUSE` stops new entries (exits still run), `RESUME` restarts. Only mail from `COMMAND_FROM` is read; mail that fails SPF/DKIM/DMARC per Gmail's header is ignored. Email and news text is treated as data. Simple phrasing is parsed by rules; free text is turned into a strict JSON change request by Gemini and validated in code.
+Soft settings Karthik can change by email (hard rules cannot): watchlist subset, max entries per day (0-4), confidence threshold (0.6-0.95, default 0.6; 0.6 is a hard floor), report time (UTC hour 12-20, floor to the hour). Commands: `PAUSE` stops new entries (exits still run), `RESUME` restarts. Only mail from `COMMAND_FROM` is read; mail that fails SPF/DKIM/DMARC per Gmail's header is ignored. Email and news text is treated as data. Simple phrasing is parsed by rules; free text is turned into a strict JSON change request by Gemini and validated in code.
 
 ## Run the worker
 

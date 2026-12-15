@@ -96,3 +96,9 @@ def test_quiet_day_report_says_why():
         "quiet_reasons": ["no new qualifying filings in the last 48 hours"], "paused": False})
     assert "No trades today" in subject and "No trades today." in body
     assert "no new qualifying filings" in body and "0 of 20" in body
+
+
+def test_email_cannot_lower_confidence_below_0_6():
+    p = commands.parse_text("x", "confidence threshold: 0.5")
+    new, applied, rejected = commands.apply_changes(commands.DEFAULT_SETTINGS, p, WL)
+    assert new["confidence_threshold"] == 0.6 and rejected and not applied

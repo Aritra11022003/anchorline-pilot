@@ -355,12 +355,12 @@ export function Family({ s, family, now }: { s: Insights; family: number; now: D
                   const sold = g.sell && g.sell.exit_reason !== "missing_at_broker" ? g.sell : undefined;
                   return (
                     <tr key={g.id}>
-                      <td>{b.date_et}</td><td><b>{g.symbol}</b></td>
+                      <td>{b.date_et}</td><td><b>{g.symbol}</b>{s.demo && <> <span className="chip c-demo">Simulated trade</span></>}</td>
                       <td>{g.buy ? `${g.buy.qty} @ ${money(num(g.buy.price))}` : ""}</td>
                       <td>{sold ? `${money(num(sold.price))} (${sold.exit_reason})` : g.sell ? "closed" : "open"}</td>
                       <td className={`r ${sold ? cls(num(sold.pnl)) : ""}`}>{sold ? money(num(sold.pnl) / FAMILIES) : "-"}</td>
                       <td className="reason">{g.buy?.reason}</td>
-                      <td>{g.buy && isHttp(g.buy.news_url) ? <a href={g.buy.news_url} target="_blank" rel="noreferrer">{s.demo ? "example" : "news"}</a> : "-"}</td>
+                      <td>{g.buy && isHttp(g.buy.news_url) ? <a href={g.buy.news_url} target="_blank" rel="noreferrer">{s.demo ? "Illustrative link, no real filing" : "news"}</a> : "-"}</td>
                     </tr>
                   );
                 })}

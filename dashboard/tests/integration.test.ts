@@ -6,6 +6,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { join } from "node:path";
 
 const PORT = 3461, MOCK = 3462, DEAD = 3463;
+const LIVE_TRADE = { trade_id: "L1", symbol: "AAPL", side: "buy", qty: "10", price: "100", date_et: "2026-12-14", reason: "live-test-reason", news_url: "https://example.org/x", source: "sec_edgar_8k", confidence: "0.8", status: "open" };
 let hits = 0, mock: http.Server, withMock: ChildProcess, noEnv: ChildProcess, dead: ChildProcess;
 const get = async (port: number, path: string) => {
   const r = await fetch(`http://localhost:${port}/${path}`, { redirect: "manual" });
@@ -20,7 +21,7 @@ const start = (port: number, env: Record<string, string>) => {
 const waitUp = async (port: number) => { for (let i = 0; i < 60; i++) { try { await fetch(`http://localhost:${port}/`); return; } catch { await new Promise((r) => setTimeout(r, 500)); } } throw new Error("server did not start"); };
 
 before(async () => {
-  mock = http.createServer((q, r) => { hits++; q.resume(); q.on("end", () => { r.setHeader("content-type", "application/json"); r.end(JSON.stringify({ ok: true, rows: [] })); }); });
+  mock = http.createServer((q, r) => { hits++; let body = ""; q.on("data", (c) => (body += c)); q.on("end", () => { const tab = JSON.parse(body || "{}").tab; r.setHeader("content-type", "application/json"); r.end(JSON.stringify({ ok: true, rows: tab === "Trades" ? [LIVE_TRADE] : [] })); }); });
   await new Promise<void>((r) => mock.listen(MOCK, r));
   withMock = start(PORT, { APPS_SCRIPT_URL: `http://localhost:${MOCK}`, APPS_SCRIPT_TOKEN: "test-token" });
   noEnv = start(PORT + 10, {});
@@ -88,4 +89,20 @@ test("live failure shows Data unavailable and never falls back to demo", async (
 test("an unknown mode value is treated as live", async () => {
   const t = text((await get(DEAD, "?view=summary&mode=DEMO")).html);
   assert.match(t, /Data unavailable/); assert.doesNotMatch(t, /DEMO MODE/);
+});
+
+test("demo Family: every displayed trade row is labelled Simulated trade with the illustrative link label, in all 14 families", async () => {
+  for (let f = 1; f <= 14; f++) {
+    const t = text((await get(PORT, `?view=family&family=${f}&mode=demo`)).html);
+    assert.equal((t.match(/Simulated trade/g) ?? []).length, 5, `family ${f}: one label per trade row`);
+    assert.equal((t.match(/Illustrative link, no real filing/g) ?? []).length, 5, `family ${f}: link label per row`);
+    assert.doesNotMatch(t, /\bexample\b/, `family ${f}: old label gone`);
+  }
+});
+
+test("live Family keeps its original labels and shows no demo wording", async () => {
+  const t = text((await get(PORT, "?view=family&family=3")).html);
+  assert.match(t, /live-test-reason/);
+  assert.match(t, / news /);
+  assert.doesNotMatch(t, /Simulated trade|Illustrative link|DEMO MODE/);
 });

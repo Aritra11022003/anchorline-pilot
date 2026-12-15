@@ -11,7 +11,7 @@ from typing import Any, Callable, Dict, List, Optional
 from . import commands, gemini, learning, news
 from .alpaca import Alpaca
 from .config import Config, ConfigError, load_config, load_watchlist
-from .guardrails import BuyContext, GuardrailError, evaluate_buy, exit_reason
+from .guardrails import MIN_CONFIDENCE, BuyContext, GuardrailError, evaluate_buy, exit_reason
 from .mail import fetch_unseen, mark_seen, send_mail
 from .report import build_report
 from .sheets import SheetsClient
@@ -177,22 +177,28 @@ def entries_step(cfg: Config, deps: Deps, log: RunLog, state: Dict[str, Any], se
     cash, equity = to_float(account.get("cash")), to_float(account.get("equity"))
     placed = 0
     reasons: List[str] = []
+    hits: List[str] = []
     for d in buys:
         item = url_source.get(d["news_url"])
         src = item.source if item else ""
-        if item is None or item.symbol != d["symbol"]:
+        floor = max(settings["confidence_threshold"], MIN_CONFIDENCE)
+        if d["symbol"] not in watchlist:
+            outcome = "rejected: symbol not on watchlist"
+        elif item is None or item.symbol != d["symbol"]:
             outcome = "rejected: news link not among fetched items for this symbol"
-        elif d["confidence"] < settings["confidence_threshold"]:
-            outcome = "rejected: confidence %.2f below threshold %.2f" % (d["confidence"], settings["confidence_threshold"])
+        elif d["confidence"] < floor:
+            outcome = "rejected: confidence %.2f below threshold %.2f" % (d["confidence"], floor)
         else:
             ctx = BuyContext(
                 watchlist=set(watchlist), active=active, open_symbols=held, entries_today=entries_today,
                 max_entries=settings["max_entries_per_day"], cash=cash, portfolio_value=equity,
                 paused=settings["paused"],
                 position_values={p["symbol"]: to_float(p.get("market_value")) for p in positions})
-            v = evaluate_buy(d["symbol"], prices.get(d["symbol"], 0.0), d["news_url"], ctx)
+            v = evaluate_buy(d["symbol"], prices.get(d["symbol"], 0.0), d["news_url"], ctx,
+                             d["confidence"], settings["confidence_threshold"])
             if not v.ok:
                 outcome = "rejected: " + v.reason
+                hits.append("%s: %s" % (d["symbol"], v.reason))
             elif cfg.dry_run:
                 outcome = "dry_run: would buy %d" % v.qty
                 cash -= v.qty * prices[d["symbol"]]
@@ -214,6 +220,9 @@ def entries_step(cfg: Config, deps: Deps, log: RunLog, state: Dict[str, Any], se
         if i.url not in mentioned:
             log.write("Decisions", {"symbol": i.symbol, "action": "skip", "confidence": "", "news_url": i.url,
                                     "source": i.source, "reason": "not selected by the model", "outcome": "not_a_buy"})
+    if hits:
+        body = "A buy proposed by the model was blocked by a hard guardrail:\n" + "\n".join("- " + h for h in hits)
+        log.step("smtp_guardrail_alert", lambda: deps.mail_send(cfg.command_from, "Anchorline guardrail alert", body))
     if placed == 0:
         quiet("no buy passed: " + ("; ".join(reasons[:4]) if reasons else "model proposed no buys"))
 
@@ -224,10 +233,12 @@ def _place_buy(deps: Deps, log: RunLog, d: Dict[str, Any], source: str, qty: int
         deps.alpaca.submit_market_order(d["symbol"], qty, "buy", "%s-%s-buy" % (log.run_id, d["symbol"]))))
     if not ok:
         return "order_failed"
-    if order.get("status") in ("canceled", "expired", "rejected"):
-        return "order_failed: " + str(order.get("status"))
+    if order.get("status") != "filled":
+        log.step("alpaca_cancel_" + d["symbol"], lambda: deps.alpaca.cancel_order(order["id"]))
+    fqty = int(to_float(order.get("filled_qty")))
+    if fqty < 1:
+        return "order_failed: not filled (%s)" % order.get("status")
     price = to_float(order.get("filled_avg_price")) or est_price
-    fqty = int(to_float(order.get("filled_qty"))) or qty
     log.write("Trades", {
         "trade_id": trade_id, "symbol": d["symbol"], "side": "buy", "qty": fqty, "price": price,
         "notional": round(fqty * price, 2), "reason": d["reason"], "news_url": d["news_url"], "source": source,
@@ -264,7 +275,12 @@ def exits_step(cfg: Config, deps: Deps, log: RunLog, state: Dict[str, Any], posi
             continue
         ok, order = log.step("alpaca_sell_" + t["symbol"], lambda: deps.alpaca.wait_fill(
             deps.alpaca.submit_market_order(t["symbol"], qty, "sell", "%s-%s-sell" % (log.run_id, t["symbol"]))))
-        if not ok or order.get("status") in ("canceled", "expired", "rejected"):
+        if not ok:
+            continue
+        if order.get("status") != "filled":
+            log.step("alpaca_cancel_" + t["symbol"], lambda: deps.alpaca.cancel_order(order["id"]))
+            log.report("warn", "sell of %s not fully filled (%s); position kept, retried next run" % (
+                t["symbol"], order.get("status")), level="warn")
             continue
         fill = to_float(order.get("filled_avg_price")) or px
         pnl = round((fill - entry_px) * qty, 2)
@@ -375,10 +391,20 @@ def main(argv: Optional[List[str]] = None) -> int:
     except (ConfigError, GuardrailError) as exc:
         print("Configuration error: %s" % exc, file=sys.stderr)
         return 2
-    deps = build_deps(cfg)
-    if args[0] == "trade":
-        return run_trade(cfg, deps)
-    return run_report(cfg, deps, force="--force" in args)
+    try:
+        deps = build_deps(cfg)
+        if args[0] == "trade":
+            return run_trade(cfg, deps)
+        return run_report(cfg, deps, force="--force" in args)
+    except Exception as exc:  # last resort: log and exit cleanly, no order is placed here
+        msg = redact("unexpected %s: %s" % (type(exc).__name__, exc), cfg.secrets())
+        print(msg, file=sys.stderr)
+        try:
+            RunLog(SheetsClient(cfg.apps_script_url, cfg.apps_script_token), new_id(), cfg.secrets()).report(
+                "error", msg, {"step": "top_level"}, level="error")
+        except Exception:
+            pass
+        return 0
 
 
 if __name__ == "__main__":

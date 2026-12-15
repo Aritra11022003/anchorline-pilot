@@ -57,6 +57,13 @@ class Alpaca:
                                  params={"client_order_id": client_order_id})
             raise
 
+    def cancel_order(self, order_id: str) -> None:
+        try:
+            self._req("DELETE", self.base + "/v2/orders/" + order_id)
+        except requests.HTTPError as exc:
+            if exc.response is None or exc.response.status_code != 422:  # 422: already filled or closed
+                raise
+
     def wait_fill(self, order: Dict[str, Any], tries: int = 6, delay: float = 2.0) -> Dict[str, Any]:
         for _ in range(tries):
             if order.get("status") in DONE:

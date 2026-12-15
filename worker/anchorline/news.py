@@ -18,7 +18,6 @@ EDGAR_URL = ("https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={sy
 HEADLINE_FEEDS = [
     "https://www.cnbc.com/id/100003114/device/rss/rss.html",
     "https://feeds.content.dowjones.io/public/rss/mw_topstories",
-    "https://finance.yahoo.com/news/rssindex",
 ]
 OUTLET_ALLOWLIST = (
     "cnbc.com", "marketwatch.com", "finance.yahoo.com", "reuters.com",

@@ -1,0 +1,29 @@
+:root { color-scheme: light; --ink: #1a1d23; --muted: #5f6672; --line: #e1e4ea; --accent: #1f4fd8; --pos: #137a3b; --neg: #b3261e; }
+* { box-sizing: border-box; }
+body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); background: #fafbfc; }
+main { max-width: 1080px; margin: 0 auto; padding: 24px 16px 64px; }
+h1 { font-size: 22px; margin: 0; }
+h2 { font-size: 16px; margin: 32px 0 8px; }
+.sub { color: var(--muted); margin: 4px 0 16px; }
+nav { display: flex; gap: 8px; margin-bottom: 20px; }
+nav a { padding: 6px 14px; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); text-decoration: none; background: #fff; }
+nav a.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.stat, .card { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+.card { margin-top: 12px; }
+.label { color: var(--muted); font-size: 13px; }
+.value { font-size: 22px; font-weight: 600; }
+.pos { color: var(--pos); } .neg { color: var(--neg); }
+.bar { height: 8px; background: var(--line); border-radius: 4px; margin-top: 8px; overflow: hidden; }
+.bar > div { height: 100%; background: var(--accent); }
+table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid var(--line); font-size: 14px; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; font-size: 13px; }
+td.reason { max-width: 380px; }
+a { color: var(--accent); }
+.note { background: #fff8e1; border: 1px solid #f0dc9a; border-radius: 6px; padding: 8px 12px; margin: 16px 0; }
+.error { background: #fdecea; border: 1px solid #f3b8b3; color: #7a1a14; border-radius: 6px; padding: 10px 12px; margin-bottom: 16px; }
+.empty { color: var(--muted); }
+.picker { display: flex; gap: 8px; align-items: center; margin-bottom: 16px; }
+select, button { font: inherit; padding: 5px 10px; }
+@media (max-width: 640px) { table { display: block; overflow-x: auto; } }

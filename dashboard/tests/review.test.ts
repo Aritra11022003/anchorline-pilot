@@ -96,3 +96,18 @@ test("focus styles and skip link exist", () => {
   const css = readFileSync(join(__dirname, "../app/globals.css"), "utf8");
   assert.match(css, /a:focus-visible[^{]*\{[^}]*outline: 2px solid/);
 });
+
+test("trade guardrail evidence comes only from the linked decision record, never from the trade existing", async () => {
+  const { guardrailEvidence, NO_GUARD_EVIDENCE } = await import("../lib/derive");
+  assert.equal(NO_GUARD_EVIDENCE, "Pre-trade guardrail evidence not available in this record.");
+  const none = guardrailEvidence(undefined);
+  assert.equal(none.state, "none"); assert.equal(none.text, NO_GUARD_EVIDENCE);
+  assert.equal(guardrailEvidence({ outcome: "x", checks: [] }).text, NO_GUARD_EVIDENCE);
+  const withRec = guardrailEvidence(orcl);
+  assert.equal(withRec.state, "done");
+  assert.match(withRec.text, /Recorded on the linked decision \(outcome "ordered t2"\)/);
+  assert.doesNotMatch(withRec.text, /the order exists|approved \(/i);
+  // a trade whose decision row is missing has no decision to read
+  const orphan = buildCtx({ ...tabs, decisions: [] }, analyze({ ...tabs, decisions: [] }, NOW), NOW, false, parseQuery({}), 1);
+  assert.equal(orphan.trades.length, 1); assert.equal(orphan.trades[0].decisionId, undefined);
+});

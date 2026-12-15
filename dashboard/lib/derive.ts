@@ -87,6 +87,19 @@ export function executionOf(kind: DecisionView["kind"], fillAmount: number | nul
   };
 }
 
+/**
+ * Guardrail evidence for a trade comes only from its linked decision record. A trade existing is never taken as proof
+ * that the pre-trade checks passed.
+ */
+export const NO_GUARD_EVIDENCE = "Pre-trade guardrail evidence not available in this record.";
+export function guardrailEvidence(rec?: { outcome: string; checks: GuardCheck[] }): { state: "done" | "stop" | "none"; text: string } {
+  if (!rec || !rec.checks.length) return { state: "none", text: NO_GUARD_EVIDENCE };
+  const n = (s: CheckState) => rec.checks.filter((k) => k.state === s).length;
+  const failed = n("fail");
+  const text = `Recorded on the linked decision (outcome "${rec.outcome}"): ${n("pass")} check(s) passed, ${failed} failed, ${n("unknown")} not recorded.`;
+  return { state: failed ? "stop" : "done", text };
+}
+
 /* ---------------------------------------------------------------- decisions */
 
 export type Stage = { label: string; tone: "ok" | "info" | "bad" | "warn" | "idle" };

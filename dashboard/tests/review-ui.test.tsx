@@ -40,3 +40,21 @@ test("Risk centre never reports a $5,017.60 fill as within the limit", () => {
   assert.doesNotMatch(t, /Maximum buy \$5,000 (Within limit|Fills within limit)/);
   assert.doesNotMatch(t, /Breached/);
 });
+
+import { Trades } from "../components/sections/Trades";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
+const router = { push() {}, replace() {}, back() {}, forward() {}, refresh() {}, prefetch() {} };
+const inRouter = (n: unknown) => createElement(AppRouterContext.Provider, { value: router as never }, n as never);
+test("trade drawer: shows the recorded check outcome when the decision exists, otherwise says evidence is unavailable", () => {
+  const withDec = buildCtx(tabs, analyze(tabs, NOW), NOW, false, parseQuery({ t: "t2" }), 1);
+  const a = flat(inRouter(createElement(Trades, { c: withDec })));
+  assert.match(a, /Recorded on the linked decision \(outcome (?:"|&quot;)ordered t2(?:"|&quot;)\)/);
+  assert.doesNotMatch(a, /the order exists|Pre-trade guardrails approved/);
+  assert.match(a, /Actual fill amount \$5,017\.60/, "fill stays separate");
+  const noDecTabs = { ...tabs, decisions: [] };
+  const noDec = buildCtx(noDecTabs, analyze(noDecTabs, NOW), NOW, false, parseQuery({ t: "t2" }), 1);
+  const b = flat(inRouter(createElement(Trades, { c: noDec })));
+  assert.match(b, /Pre-trade guardrail evidence not available in this record\./);
+  assert.doesNotMatch(b, /guardrails? approved|the order exists/i);
+  assert.match(b, /Actual fill amount \$5,017\.60/);
+});

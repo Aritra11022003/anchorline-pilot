@@ -1,6 +1,6 @@
 import { money, pct } from "../../lib/compute";
 import type { Ctx } from "../../lib/ctx";
-import { executionOf, filterTrades, sortRows, type TradeRec } from "../../lib/derive";
+import { executionOf, filterTrades, guardrailEvidence, sortRows, type TradeRec } from "../../lib/derive";
 import { keep, makeHref } from "../../lib/query";
 import { Chip, DataTable, Drawer, Empty, Field, FilterBar, Panel, Trace, arrow, cls, sign, type Col, type Step } from "../ui";
 
@@ -65,7 +65,7 @@ function TradeDrawer({ c, t, closeHref }: { c: Ctx; t: TradeRec; closeHref: stri
   const steps: Step[] = [
     { label: "News evidence", state: t.url ? "done" : "none", text: t.url ? `${t.host} via ${t.source || "unknown source"}` : "No link recorded", href: t.url ? h("intelligence", { q: t.symbol }) : undefined },
     { label: "Model decision", state: rec ? "done" : "none", text: rec ? `${rec.action.toUpperCase()} at ${rec.confidence !== null ? Math.round(rec.confidence * 100) : "?"}% confidence` : "Decision row not found for this trade", href: rec ? h("decisions", { d: rec.id }) : undefined },
-    { label: "Guardrails", state: "done", text: "Pre-trade guardrails approved (the order exists); the fill is shown separately" },
+    { label: "Guardrails", state: guardrailEvidence(rec).state, text: guardrailEvidence(rec).text, href: rec ? h("decisions", { d: rec.id }) : undefined },
     { label: c.demo ? "Simulated order" : "Paper order", state: "done", text: c.demo ? "Simulated, fictional order (no broker)" : "Filled on the Alpaca paper account" },
     { label: "Trade", state: "done", text: `${t.status === "open" ? "Open" : "Closed"} since ${t.entryDate} ET` },
   ];

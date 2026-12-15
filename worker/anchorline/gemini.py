@@ -24,7 +24,7 @@ def generate(api_key: str, model: str, prompt: str) -> GeminiResult:
     from google import genai
     from google.genai import types
 
-    client = genai.Client(api_key=api_key)
+    client = genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=60000))
     resp = client.models.generate_content(
         model=model,
         contents=prompt,

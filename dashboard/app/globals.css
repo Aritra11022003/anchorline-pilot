@@ -104,6 +104,10 @@ th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--lin
 th { color: var(--mute); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; white-space: nowrap; }
 .r { text-align: right; } td.reason { max-width: 380px; color: var(--mute); }
 tbody tr:hover { background: #141d2e; }
+.scroll td, .scroll th { white-space: nowrap; }
+.scroll td.reason { white-space: normal; min-width: 240px; }
+.chart-wrap { overflow-x: auto; }
+.grid2 > *, .grid3 > *, .hero > * { min-width: 0; }
 
 .feed { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); }
 .dec { border: 1px solid var(--line); border-left: 3px solid var(--dim); border-radius: 10px; padding: 12px 14px; background: var(--panel2); }
@@ -141,6 +145,7 @@ a:focus-visible, summary:focus-visible, select:focus-visible, button:focus-visib
   .jump { margin-left: 0; width: 100%; padding: 6px 0; }
 }
 @media (max-width: 560px) {
+  .chart { min-width: 560px; }
   .shell { padding: 14px 12px 40px; }
   .rej li, .tl li { grid-template-columns: 1fr; gap: 2px; }
   .trust li { grid-template-columns: 1fr 60px 40px; } .trust small { display: none; }

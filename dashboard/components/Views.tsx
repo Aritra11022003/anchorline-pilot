@@ -6,7 +6,7 @@ import { FamilyPicker } from "./Client";
 
 const sign = (v: number) => (v > 0 ? "+" : "");
 const cls = (v: number) => (v > 0 ? "pos" : v < 0 ? "neg" : "");
-const arrow = (v: number) => (v > 0 ? "▲" : v < 0 ? "▼" : "■");
+const arrow = (v: number) => (v > 0 ? "▲" : v < 0 ? "▼" : "–");
 
 function Card({ title, sub, children, id, wide }: { title: string; sub?: string; children: React.ReactNode; id?: string; wide?: boolean }) {
   return (
@@ -277,7 +277,7 @@ function Overview({ s }: { s: Insights }) {
     <>
       <div className="grid2 wide-left">
         <Card title="Portfolio value over time" sub="30-minute snapshots, IST hover">
-          <EquityCurve series={s.series} />
+          <div className="chart-wrap"><EquityCurve series={s.series} /></div>
         </Card>
         <Card title="Allocation" sub="share of portfolio value">
           <Allocation equity={s.equity} cash={s.cash} items={s.positionViews.map((p) => ({ symbol: p.symbol, value: p.marketValue }))} />

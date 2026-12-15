@@ -14,10 +14,11 @@ export function AutoRefresh() {
 }
 
 /** Family dropdown: submits on change, still works with the Show button when JavaScript is off. */
-export function FamilyPicker({ family, count }: { family: number; count: number }) {
+export function FamilyPicker({ family, count, demo = false }: { family: number; count: number; demo?: boolean }) {
   return (
     <form method="get" className="picker">
       <input type="hidden" name="view" value="family" />
+      {demo && <input type="hidden" name="mode" value="demo" />}
       <label>
         Family{" "}
         <select name="family" defaultValue={String(family)} onChange={(e) => e.currentTarget.form?.requestSubmit()}>

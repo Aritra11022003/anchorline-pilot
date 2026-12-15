@@ -147,5 +147,5 @@ export function analyze(t: Tabs, now: Date) {
   };
 }
 
-export type Insights = ReturnType<typeof analyze>;
+export type Insights = ReturnType<typeof analyze> & { demo?: boolean };
 export type { Row };

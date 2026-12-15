@@ -13,6 +13,17 @@ export function AutoRefresh() {
   return null;
 }
 
+/** Escape closes the open detail panel (the panel is a normal link target, so it also works without JavaScript). */
+export function EscapeCloses({ href }: { href: string }) {
+  const router = useRouter();
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => { if (e.key === "Escape") router.push(href); };
+    window.addEventListener("keydown", on);
+    return () => window.removeEventListener("keydown", on);
+  }, [router, href]);
+  return null;
+}
+
 /** Family dropdown: submits on change, still works with the Show button when JavaScript is off. */
 export function FamilyPicker({ family, count, demo = false }: { family: number; count: number; demo?: boolean }) {
   return (

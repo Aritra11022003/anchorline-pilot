@@ -1,5 +1,5 @@
 export type Row = Record<string, string>;
-export type Tabs = { trades: Row[]; decisions: Row[]; reports: Row[]; costs: Row[] };
+export type Tabs = { trades: Row[]; decisions: Row[]; reports: Row[]; costs: Row[]; sources: Row[] };
 
 // Server-side only: the Apps Script token never reaches the browser.
 async function readTab(tab: string): Promise<Row[]> {
@@ -26,10 +26,10 @@ async function readTab(tab: string): Promise<Row[]> {
 
 export async function loadTabs(): Promise<{ tabs: Tabs | null; error: string | null }> {
   try {
-    const [trades, decisions, reports, costs] = await Promise.all(
-      ["Trades", "Decisions", "Reports", "Costs"].map(readTab),
+    const [trades, decisions, reports, costs, sources] = await Promise.all(
+      ["Trades", "Decisions", "Reports", "Costs", "Sources"].map(readTab),
     );
-    return { tabs: { trades, decisions, reports, costs }, error: null };
+    return { tabs: { trades, decisions, reports, costs, sources }, error: null };
   } catch (e) {
     return { tabs: null, error: e instanceof Error ? e.message : "Unknown error while loading data." };
   }

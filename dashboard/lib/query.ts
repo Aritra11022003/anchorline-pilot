@@ -3,9 +3,13 @@ export const PAGES = ["overview", "intelligence", "decisions", "trades", "risk",
 export type Page = (typeof PAGES)[number];
 export type ViewKey = Page | "full";
 
-/** Legacy `summary` maps to Overview; `full` keeps its all-in-one page. Unknown values fall back to Overview. */
+/**
+ * Legacy `summary` maps to Overview; `full` keeps its all-in-one page. `trade-book` is an alias of the canonical
+ * `trades` route, so both render the same Trade Book and activate the same nav item. Unknown values fall back to Overview.
+ */
 export function resolveView(v?: string): ViewKey {
   if (v === "summary" || !v) return "overview";
+  if (v === "trade-book") return "trades";
   if (v === "full") return "full";
   return (PAGES as readonly string[]).includes(v) ? (v as Page) : "overview";
 }

@@ -112,6 +112,7 @@ test("query parsing is strict and links keep demo mode", () => {
   assert.equal(q.symbol, ""); assert.equal(q.source, ""); assert.equal(q.outcome, "all"); assert.equal(q.from, ""); assert.equal(q.sort, "");
   assert.equal(q.dir, "desc"); assert.equal(q.tab, "all"); assert.equal(q.d, ""); assert.equal(q.q, "hithere");
   assert.equal(resolveView("summary"), "overview"); assert.equal(resolveView("full"), "full"); assert.equal(resolveView("bogus"), "overview"); assert.equal(resolveView("family"), "family");
+  assert.equal(resolveView("trade-book"), "trades"); assert.equal(resolveView("trades"), "trades");
   assert.match(makeHref("trades", true, { t: "d1" }), /mode=demo/);
   assert.doesNotMatch(makeHref("trades", false, { t: "d1" }), /mode/);
   assert.equal(makeHref("overview", false, { q: "" }), "?view=overview");

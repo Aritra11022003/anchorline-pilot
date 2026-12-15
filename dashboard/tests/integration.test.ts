@@ -283,3 +283,31 @@ test("source analytics table shows separate approved, dry-run, placed and comple
   const t = text((await get(PORT, "?view=performance&mode=demo")).html);
   for (const h of ["Approved buys", "Dry-run \\(no order\\)", "Simulated orders", "Completed trades"]) assert.match(t, new RegExp(h));
 });
+
+test("trade-book is an alias of trades: same Trade Book, nav item active, no silent fallback to Overview, demo and filters kept", async () => {
+  // compare the page body (nav + main), ignoring the changing sheet-read timestamp and the Back to Live link
+  const strip = (h: string) => (/<nav class="side"[\s\S]*?<\/nav>/.exec(h)?.[0] ?? "") + (/<main id="content"[\s\S]*?<\/main>/.exec(h)?.[0] ?? "");
+  for (const mode of ["", "&mode=demo"]) {
+    const a = (await get(PORT, `?view=trades${mode}`)).html;
+    const b = (await get(PORT, `?view=trade-book${mode}`)).html;
+    for (const [name, html] of [["trades", a], ["trade-book", b]] as const) {
+      const t = text(html);
+      assert.match(t, /Trade book Open and closed positions with entry, exit/, `${name}${mode}: renders the Trade Book page`);
+      assert.doesNotMatch(t, /Overview Portfolio, today/, `${name}${mode}: must not fall back to Overview`);
+      assert.match(html, /aria-current="page"[^>]*><span>Trade book/, `${name}${mode}: Trade book nav item is active`);
+      assert.doesNotMatch(html, /aria-current="page"[^>]*><span>Overview/, `${name}${mode}`);
+      assert.match(html, /role="tablist" aria-label="Trade status"/, `${name}${mode}: the Trade Book component`);
+    }
+    assert.equal(strip(a).replace(/\s+/g, " "), strip(b).replace(/\s+/g, " "), `${mode || "live"}: identical Trade Book output for both route names`);
+  }
+  // demo mode, filters and drawers work under the alias and keep mode=demo on every internal link
+  const d = (await get(PORT, `?view=trade-book&tab=open&mode=demo`)).html;
+  assert.match(text(d), /Open 3/);
+  assert.equal(d.match(/<tr class=""/g)?.length, 3);
+  const bad = hrefs(d).filter((h) => h.startsWith("?view=") && !h.includes("mode=demo") && !/^\?view=trades$/.test(h));
+  assert.deepEqual(bad, []);
+  const drawer = text((await get(PORT, `?view=trade-book&t=${rec("MSFT").tradeId}&mode=demo`)).html);
+  assert.match(drawer, /MSFT trade/); assert.match(drawer, /Simulated trade/);
+  // family parameter is untouched by the alias
+  assert.match(text((await get(PORT, "?view=family&family=14&mode=demo")).html), /Family 14 share of portfolio/);
+});

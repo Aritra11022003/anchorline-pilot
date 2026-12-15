@@ -4,7 +4,7 @@ on:
   schedule:
     # Hourly 12:00-20:00 UTC on weekdays. The worker sends only when the UTC hour equals the
     # configured report hour (default 14, i.e. `0 14 * * 1-5` = 19:30 IST) and today's report is unsent.
-    - cron: "0 12-20 * * 1-5"
+    - cron: "17 12-20 * * 1-5"
   workflow_dispatch:
     inputs:
       force:

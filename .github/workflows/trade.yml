@@ -2,7 +2,7 @@ name: trade
 
 on:
   schedule:
-    - cron: "*/30 13-21 * * 1-5" # UTC; the worker exits if the Alpaca clock says the market is closed
+    - cron: "7,37 13-21 * * 1-5" # UTC; the worker exits if the Alpaca clock says the market is closed
   workflow_dispatch:
 
 concurrency:

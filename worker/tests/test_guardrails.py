@@ -108,3 +108,16 @@ def test_config_refuses_live_url_and_missing_env():
         load_config(env)
     env["ALPACA_BASE_URL"] = "https://paper-api.alpaca.markets"
     assert load_config(env).dry_run is False
+
+
+def test_buy_never_exceeds_5000_dollars():
+    for price in (1.0, 7.77, 99.99, 187.3, 333.33, 4999.0, 5000.0):
+        v = evaluate_buy("AAPL", price, URL, ctx())
+        assert v.ok and v.qty * price <= 5000.0
+    assert not evaluate_buy("AAPL", 5000.01, URL, ctx()).ok  # a single share would exceed $5,000
+
+
+def test_confidence_below_0_6_rejected_even_if_threshold_lowered():
+    assert not evaluate_buy("AAPL", 100.0, URL, ctx(), confidence=0.59, threshold=0.5).ok
+    assert evaluate_buy("AAPL", 100.0, URL, ctx(), confidence=0.6, threshold=0.5).ok
+    assert not evaluate_buy("AAPL", 100.0, URL, ctx(), confidence=0.65, threshold=0.7).ok

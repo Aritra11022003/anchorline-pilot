@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: "7,37 13-21 * * 1-5" # UTC; the worker exits if the Alpaca clock says the market is closed
   workflow_dispatch:
+    inputs:
+      chain:
+        description: "Chain mode: run the worker at :07 and :37 for about 110 minutes, then start the next link. Scheduled runs never chain."
+        type: boolean
+        default: false
 
 concurrency:
   group: anchorline-trade
@@ -11,11 +16,12 @@ concurrency:
 
 permissions:
   contents: read
+  actions: write # only so a chain link can dispatch its own successor (workflow_dispatch of this same workflow)
 
 jobs:
   trade:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: ${{ inputs.chain && 130 || 15 }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -26,7 +32,21 @@ jobs:
       - run: pip install -r worker/requirements.txt
       - name: Run worker
         working-directory: worker
-        run: python -m anchorline.main trade
+        run: |
+          if [ "${{ inputs.chain }}" != "true" ]; then
+            python -m anchorline.main trade
+            exit 0
+          fi
+          # Chain mode: GitHub's cron has been delayed or skipped for this repo, so one dispatched run keeps the
+          # 30-minute cadence itself (:07 and :37 UTC) for 110 minutes, then the next step starts the next link.
+          STOP=$(( $(date +%s) + 6600 ))
+          while true; do
+            timeout 840 python -m anchorline.main trade || echo "worker pass failed or timed out; continuing"
+            M=$(date -u +%-M); S=$(date -u +%-S); P=$(( M*60 + S ))
+            if [ $P -lt 420 ]; then W=$(( 420 - P )); elif [ $P -lt 2220 ]; then W=$(( 2220 - P )); else W=$(( 3600 - P + 420 )); fi
+            [ $(( $(date +%s) + W )) -gt $STOP ] && break
+            sleep $W
+          done
         env:
           APPS_SCRIPT_URL: ${{ secrets.APPS_SCRIPT_URL }}
           APPS_SCRIPT_TOKEN: ${{ secrets.APPS_SCRIPT_TOKEN }}
@@ -42,3 +62,8 @@ jobs:
           DRY_RUN: ${{ vars.DRY_RUN }}
           GEMINI_PRICE_IN_PER_M: ${{ vars.GEMINI_PRICE_IN_PER_M }}
           GEMINI_PRICE_OUT_PER_M: ${{ vars.GEMINI_PRICE_OUT_PER_M }}
+      - name: Start next chain link
+        if: ${{ !cancelled() && inputs.chain == true }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run trade.yml --repo "${{ github.repository }}" --ref "${{ github.ref_name }}" -f chain=true

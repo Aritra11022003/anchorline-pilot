@@ -29,6 +29,14 @@ def test_gemini_json_validation():
             gemini.parse_decisions(bad, WL)
 
 
+def test_long_only_sell_and_short_actions_are_rejected():
+    # Hard rule: long only. The model may only answer buy/hold/skip; anything else invalidates the whole response.
+    for action in ("sell", "short", "sell_short", "cover"):
+        bad = '{"decisions":[{"symbol":"AAPL","action":"%s","confidence":0.9,"reason":"x","news_url":"u"}]}' % action
+        with pytest.raises(gemini.DecisionError):
+            gemini.parse_decisions(bad, WL)
+
+
 def test_commands_pause_resume_and_settings():
     p = commands.parse_text("PAUSE", "")
     new, applied, _ = commands.apply_changes(commands.DEFAULT_SETTINGS, p, WL)

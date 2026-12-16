@@ -122,7 +122,8 @@ export default async function Page({ searchParams }: { searchParams: Promise<Rec
           </div>
           <p className="asof">
             {demo ? `Fictional demo clock ${ist(now.toISOString())}` : fetchedAt ? `Sheet read ${ist(new Date(fetchedAt).toISOString())}${cached ? " (served from the 30 s cache)" : ""}` : `Rendered ${ist(now.toISOString())}`}
-            {s?.lastSnap ? ` · last snapshot ${ist(s.lastSnap.ts)} (${ago(s.lastSnap.ts, now)})` : ""} · trading dates in ET, times in IST
+            {s?.lastSnap ? ` · last snapshot ${ist(s.lastSnap.ts)} (${ago(s.lastSnap.ts, now)})` : ""}
+            {!demo && s?.lastRun?.run_id ? <> · worker run <code data-testid="worker-run-id">{s.lastRun.run_id}</code> ({ist(s.lastRun.ts)})</> : null} · trading dates in ET, times in IST
           </p>
         </header>
         {renderError && (

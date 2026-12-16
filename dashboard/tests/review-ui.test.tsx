@@ -9,6 +9,7 @@ import { analyze } from "../lib/insights";
 import { parseQuery } from "../lib/query";
 import { ExecutionBlock } from "../components/sections/Decisions";
 import { Risk } from "../components/sections/Risk";
+import { Operations } from "../components/sections/Operations";
 import type { Tabs } from "../lib/data";
 
 const NOW = new Date("2026-12-16T16:00:00Z");
@@ -57,4 +58,16 @@ test("trade drawer: shows the recorded check outcome when the decision exists, o
   assert.match(b, /Pre-trade guardrail evidence not available in this record\./);
   assert.doesNotMatch(b, /guardrails? approved|the order exists/i);
   assert.match(b, /Actual fill amount \$5,017\.60/);
+});
+
+test("Operations shows the worker run ID from the run row, says the GitHub run is not recorded, and hides it in Demo", () => {
+  const withRun: Tabs = { ...tabs, reports: [row({ ts: "2026-12-16T14:47:19Z", date_et: "2026-12-16", run_id: "abc123def0", kind: "run", level: "info", message: "run complete (DRY_RUN)", payload: "{\"dry_run\": true}" })] };
+  const live = buildCtx(withRun, analyze(withRun, NOW), NOW, false, parseQuery({}), 1);
+  const t = flat(createElement(Operations, { c: live }));
+  assert.match(t, /Worker run ID abc123def0/);
+  assert.match(t, /GitHub Actions run number is not recorded by the worker/);
+  const none = buildCtx(tabs, analyze(tabs, NOW), NOW, false, parseQuery({}), 1);
+  assert.doesNotMatch(flat(createElement(Operations, { c: none })), /Worker run ID/);
+  const demo = buildCtx(withRun, analyze(withRun, NOW), NOW, true, parseQuery({}), null);
+  assert.doesNotMatch(flat(createElement(Operations, { c: demo })), /Worker run ID/);
 });

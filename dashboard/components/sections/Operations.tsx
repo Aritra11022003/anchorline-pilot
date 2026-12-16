@@ -15,7 +15,7 @@ export function Operations({ c }: { c: Ctx }) {
         {demo && <> <b>Demo mode: these statuses describe the fictional dataset.</b></>}
       </div>
       <div className="kpis">
-        <div className="kpi-box"><span className="eyebrow">Last worker run</span><b className="kpi-v">{s.lastRun ? ist(s.lastRun.ts) : "none logged"}</b><small>{s.lastRun ? ago(s.lastRun.ts, now) : "no run row in the sheet"}</small></div>
+        <div className="kpi-box"><span className="eyebrow">Last worker run</span><b className="kpi-v">{s.lastRun ? ist(s.lastRun.ts) : "none logged"}</b><small>{s.lastRun ? ago(s.lastRun.ts, now) : "no run row in the sheet"}</small>{!demo && s.lastRun?.run_id && <small>Worker run ID <code>{s.lastRun.run_id}</code>. The GitHub Actions run number is not recorded by the worker, so it is not shown here.</small>}</div>
         <div className="kpi-box"><span className="eyebrow">Last snapshot</span><b className="kpi-v">{s.lastSnap ? ist(s.lastSnap.ts) : "none"}</b><small>{s.lastSnap ? ago(s.lastSnap.ts, now) : "no account snapshot yet"}</small></div>
         <div className="kpi-box"><span className="eyebrow">Data state</span><b className="kpi-v">{demo ? "Demo data" : { live: "Live", stale: "Stale", market_closed: "Market closed", no_run: "No run yet" }[s.state]}</b><small>stale after 75 minutes during US hours</small></div>
         <div className="kpi-box"><span className="eyebrow">Errors, last 24 h</span><b className={`kpi-v ${s.errors24.length ? "neg" : ""}`}>{s.errors24.length}</b><small>{s.errors24.length ? "see the log below" : "none logged"}</small></div>

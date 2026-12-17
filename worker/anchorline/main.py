@@ -5,7 +5,7 @@ import json
 import sys
 import time
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional
 
 from . import commands, gemini, learning, news
@@ -329,6 +329,9 @@ def _trade_pass(cfg: Config, deps: Deps, log: RunLog, watchlist: Dict[str, str],
     if not clock.get("is_open"):
         print("Market closed; nothing to trade.")
         return 0
+    if _pass_too_recent(cfg, deps, state["reports"]):
+        return 0
+    _warn_if_passes_were_missed(deps, log, state["reports"])
 
     ok, account = log.step("alpaca_account", deps.alpaca.account)
     ok2, positions = log.step("alpaca_positions", deps.alpaca.positions)
@@ -349,6 +352,47 @@ def _trade_pass(cfg: Config, deps: Deps, log: RunLog, watchlist: Dict[str, str],
                            "market_value": p.get("market_value")} for p in positions]})
     log.report("run", "run complete" + (" (DRY_RUN)" if cfg.dry_run else ""), {"dry_run": cfg.dry_run})
     return 0
+
+
+MISSED_PASS_WARN_MIN = 75  # passes are 30 minutes apart; the dashboard calls the data stale at this age
+
+
+def _last_run_ts(reports: List[Dict[str, Any]]) -> Optional[datetime]:
+    best: Optional[datetime] = None
+    for r in reports:
+        if r.get("kind") == "run":
+            try:
+                t = datetime.strptime(str(r.get("ts")), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+            except ValueError:
+                continue
+            if best is None or t > best:
+                best = t
+    return best
+
+
+def _pass_too_recent(cfg: Config, deps: Deps, reports: List[Dict[str, Any]]) -> bool:
+    """Scheduled runs set TRADE_MIN_GAP_S so a slot the chain (or an earlier run) just covered is not run twice."""
+    if cfg.min_gap_s <= 0:
+        return False
+    last = _last_run_ts(reports)
+    if last is None:
+        return False
+    age = (deps.now() - last).total_seconds()
+    if age < cfg.min_gap_s:
+        print("Last worker pass finished %d s ago (< %d s); this slot is already covered." % (age, cfg.min_gap_s))
+        return True
+    return False
+
+
+def _warn_if_passes_were_missed(deps: Deps, log: RunLog, reports: List[Dict[str, Any]]) -> None:
+    """Missed-run handling: a run cannot see a run that never started, but the next one can say so on the record."""
+    last = _last_run_ts(reports)
+    if last is None or et_date(last) != et_date(deps.now()):
+        return  # first pass of the day (or no history): nothing was missed yet
+    age_min = (deps.now() - last).total_seconds() / 60
+    if age_min > MISSED_PASS_WARN_MIN:
+        log.report("warn", "worker passes were missed: the previous pass finished %d minutes ago" % age_min,
+                   {"minutes_since_last_run": round(age_min)}, level="warn")
 
 
 def run_report(cfg: Config, deps: Deps, force: bool = False) -> int:

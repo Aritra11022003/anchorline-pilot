@@ -10,9 +10,15 @@ on:
         type: boolean
         default: false
 
+# Scheduled runs get their own group. Sharing one group with a long chain run meant a scheduled run waited behind
+# it and was cancelled when the chain's next link queued (run 49911759847). Overlap between a scheduled run and a
+# chain pass is prevented by the worker lock (Reports tab), not by this group. Chain and manual runs keep the
+# original group, so chain handover is unchanged.
 concurrency:
-  group: anchorline-trade
+  group: ${{ github.event_name == 'schedule' && 'anchorline-trade-scheduled' || 'anchorline-trade' }}
   cancel-in-progress: false
+
+run-name: trade (${{ github.event_name }}${{ inputs.chain && ', chain' || '' }})
 
 permissions:
   contents: read
@@ -60,6 +66,7 @@ jobs:
           REPORT_TO: squad_1@pg27.mesaschool.co
           COMMAND_FROM: squad_1@pg27.mesaschool.co
           DRY_RUN: ${{ vars.DRY_RUN }}
+          TRADE_MIN_GAP_S: ${{ github.event_name == 'schedule' && '720' || '0' }}
           GEMINI_PRICE_IN_PER_M: ${{ vars.GEMINI_PRICE_IN_PER_M }}
           GEMINI_PRICE_OUT_PER_M: ${{ vars.GEMINI_PRICE_OUT_PER_M }}
       - name: Start next chain link

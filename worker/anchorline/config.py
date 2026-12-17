@@ -55,6 +55,7 @@ class Config:
     dry_run: bool
     gemini_price_in_per_m: float
     gemini_price_out_per_m: float
+    min_gap_s: int = 0  # scheduled runs set this so a slot the chain already covered is not run twice
 
     def secrets(self) -> List[str]:
         return [
@@ -105,6 +106,7 @@ def load_config(env: Optional[Mapping[str, str]] = None) -> Config:
         dry_run=(env.get("DRY_RUN") or "").strip() in ("1", "true", "TRUE", "yes"),
         gemini_price_in_per_m=_float(env, "GEMINI_PRICE_IN_PER_M"),
         gemini_price_out_per_m=_float(env, "GEMINI_PRICE_OUT_PER_M"),
+        min_gap_s=max(0, int(_float(env, "TRADE_MIN_GAP_S"))),
     )
 
 

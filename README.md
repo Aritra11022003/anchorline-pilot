@@ -34,7 +34,7 @@ Folders: `worker/` (Python), `dashboard/` (Next.js), `apps_script/Code.gs`, `con
 | Style | long only, no shorting, options, margin or leverage |
 | Quiet days | allowed; the report says why |
 
-Soft settings Karthik can change by email (hard rules cannot): watchlist subset, max entries per day (0-4), confidence threshold (0.6-0.95, default 0.6; 0.6 is a hard floor), report time (UTC hour 12-20, floor to the hour). Commands: `PAUSE` stops new entries (exits still run), `RESUME` restarts. Only mail from `COMMAND_FROM` is read; mail that fails SPF/DKIM/DMARC per Gmail's header is ignored. Email and news text is treated as data. Simple phrasing is parsed by rules; free text is turned into a strict JSON change request by Gemini and validated in code.
+Soft settings Karthik can change by email (hard rules cannot): watchlist subset, max entries per day (0-4), confidence threshold (0.6-0.95, default 0.6; 0.6 is a hard floor), report time (UTC hour 12-23, floor to the hour; the report is sent after the market close, so any hour before 21 means "as soon as the market has closed"). Commands: `PAUSE` stops new entries (exits still run), `RESUME` restarts. Only mail from `COMMAND_FROM` is read; mail that fails SPF/DKIM/DMARC per Gmail's header is ignored. Email and news text is treated as data. Simple phrasing is parsed by rules; free text is turned into a strict JSON change request by Gemini and validated in code.
 
 ## Run the worker
 
@@ -63,7 +63,7 @@ Missing or bad env prints one clear message and exits with code 2.
 Add repository **secrets**: `APPS_SCRIPT_URL`, `APPS_SCRIPT_TOKEN`, `ALPACA_KEY_ID`, `ALPACA_SECRET_KEY`, `GEMINI_API_KEY`, `MAIL_ADDRESS`, `MAIL_APP_PASSWORD` (Gmail app password, IMAP enabled). Add repository **variables**: `GEMINI_MODEL` (required), optional `DRY_RUN`, `GEMINI_PRICE_IN_PER_M`, `GEMINI_PRICE_OUT_PER_M` (free tier logs $0).
 
 - `trade.yml`: `*/30 13-21 * * 1-5` UTC.
-- `report.yml`: runs hourly 12-20 UTC on weekdays and sends only at the configured report hour (default 14 UTC = 19:30 IST, equal to `0 14 * * 1-5`), once per trading day. Run it manually with "force" to send now.
+- `report.yml`: runs at :17 past 21, 22 and 23 UTC on weekdays (after the 16:00 ET close) plus a catch-up at 13:17 UTC the next morning. It sends today's report once the market has closed and the UTC clock has reached the configured hour (default 21), and sends a missed earlier session's report at any hour. Once per trading day (a `daily` row). Run it manually with "force" to send now.
 
 ## Deploy the dashboard (Vercel)
 

@@ -2,9 +2,11 @@ name: report
 
 on:
   schedule:
-    # Hourly 12:00-20:00 UTC on weekdays. The worker sends only when the UTC hour equals the
-    # configured report hour (default 14, i.e. `0 14 * * 1-5` = 19:30 IST) and today's report is unsent.
-    - cron: "17 12-20 * * 1-5"
+    # Post-market window. The worker sends today's report once the market has closed and the UTC clock has reached the
+    # configured hour (default 21, after the 16:00 ET close all year), and only once per trading day (`daily` row).
+    # Slots after the close, plus one next-morning catch-up for a report whose evening runs were all missed or delayed.
+    - cron: "17 21-23 * * 1-5"
+    - cron: "17 13 * * 2-6"
   workflow_dispatch:
     inputs:
       force:

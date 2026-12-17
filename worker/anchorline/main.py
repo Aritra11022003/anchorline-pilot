@@ -342,9 +342,6 @@ def run_report(cfg: Config, deps: Deps, force: bool = False) -> int:
         return 0
     settings = commands.latest_settings(state["reports"])
     now = deps.now()
-    if not force and now.hour != settings["report_hour_utc"]:
-        print("Not the configured report hour (%d UTC); nothing to send." % settings["report_hour_utc"])
-        return 0
     today = et_date(now)
     ok, sessions = log.step("alpaca_calendar", lambda: deps.alpaca.sessions(today - timedelta(days=10), today))
     if not ok or not sessions:
@@ -352,6 +349,12 @@ def run_report(cfg: Config, deps: Deps, force: bool = False) -> int:
     now_et = now.astimezone(ET)
     done = [s for s in sessions if s < today or (s == today and now_et.hour >= 16)]
     rdate = str(max(done))
+    # Post-market window: today's report goes out once the market has closed (ET 16:00) and the UTC clock has reached
+    # the configured hour. An earlier session's unsent report is a catch-up and goes out at any hour. GitHub's cron
+    # is often delayed by an hour or more, so this is a window, not an exact-hour match; `daily` rows keep it once-only.
+    if not force and rdate == str(today) and now.hour < settings["report_hour_utc"]:
+        print("Today's report waits until %02d:00 UTC; nothing to send yet." % settings["report_hour_utc"])
+        return 0
     if any(r.get("kind") == "daily" and _payload(r).get("report_date") == rdate for r in state["reports"]):
         print("Report for %s already sent." % rdate)
         return 0

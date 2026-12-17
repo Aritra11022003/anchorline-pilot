@@ -12,7 +12,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "paused": False,
     "max_entries_per_day": MAX_ENTRIES_PER_DAY,
     "confidence_threshold": 0.6,
-    "report_hour_utc": 14,  # 19:30 IST
+    "report_hour_utc": 21,  # earliest send hour; 21:00 UTC is after the 16:00 ET close all year (02:30 IST)
     "watchlist_subset": None,  # None = whole watchlist
 }
 HARD_WORDS = re.compile(
@@ -94,8 +94,8 @@ def _report_hour(value: str) -> int:
         raise ValueError("invalid time")
     total = h * 60 + mins - (330 if (m.group(4) or "IST").upper() == "IST" else 0)
     hour = (total % 1440) // 60  # floor: the report goes out at or before the requested time
-    if not 12 <= hour <= 20:
-        raise ValueError("report time must fall between 12:00 and 20:59 UTC (17:30-02:29 IST)")
+    if not 12 <= hour <= 23:
+        raise ValueError("report time must fall between 12:00 and 23:59 UTC (17:30-05:29 IST)")
     return hour
 
 

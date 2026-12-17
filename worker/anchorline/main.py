@@ -83,8 +83,10 @@ def process_inbox(cfg: Config, deps: Deps, log: RunLog, reports: List[Dict[str, 
         if m.from_addr != cfg.command_from or m.auth_failed:
             ignored += 1
             continue
-        if m.message_id in done_ids:
+        if m.message_id and m.message_id in done_ids:  # a missing Message-ID can never match an earlier mail
             continue
+        if m.message_id:
+            done_ids.add(m.message_id)  # the same mail twice in one batch is handled once
         parsed = commands.parse_text(m.subject, m.body)
         if not parsed.recognised:
             res = _llm_call(cfg, deps, log, gemini.build_extract_prompt(m.subject, m.body), "email_extract")

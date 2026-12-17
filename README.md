@@ -71,6 +71,20 @@ Import this repo in Vercel, set **Root Directory** to `dashboard`, add env vars 
 
 Assumption: the brief gives no per-family trade assignment, so each trade is shared equally; a family's value is portfolio value / 14 and its P&L is the trade P&L / 14.
 
+
+## Email delivery evidence
+
+What the system can and cannot prove about the emails it sends (all from the worker mailbox, via Gmail SMTP on 587 with STARTTLS):
+
+| Evidence | Where | Proves |
+|---|---|---|
+| `email_sent` Reports row (message id, recipient, subject, purpose) | Google Sheets / dashboard activity | Gmail's SMTP server **accepted** the message for that recipient (a refused recipient raises and writes an `error` row instead) |
+| Message in the worker mailbox's Sent folder | Gmail | the same, plus the exact timestamp |
+| `email_bounce` Reports row (warn) | Google Sheets / dashboard | a delivery-failure notice for something we sent reached the worker mailbox (recipient and reason when parseable) |
+| `daily` Reports row (carries the message id) | Google Sheets | the report was sent for that session |
+
+None of these proves the message reached the recipient's **inbox**. Absence of a bounce is not delivery: a recipient domain can accept and then filter to spam or quarantine. Only the recipient can confirm inbox delivery. To establish it, the evaluator (owner of `squad_1@pg27.mesaschool.co`) should confirm, for a named message: (1) it is in the Inbox (not Spam/Quarantine), (2) its `Message-ID` header equals the `message_id` in the corresponding `email_sent` row, (3) its received time. Everything the system sends to `squad_1` is listed in the Reports tab with kind `email_sent`.
+
 ## Notes
 
 - Costs: Gemini token counts times the price variables; free tier logs $0.

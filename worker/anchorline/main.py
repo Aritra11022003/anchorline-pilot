@@ -12,7 +12,7 @@ from . import commands, gemini, learning, news
 from .alpaca import Alpaca
 from .config import Config, ConfigError, load_config, load_watchlist
 from .guardrails import MIN_CONFIDENCE, BuyContext, GuardrailError, evaluate_buy, exit_reason
-from .mail import fetch_unseen, mark_seen, send_mail
+from .mail import bounce_details, fetch_unseen, is_bounce, mark_seen, send_mail
 from .report import build_report
 from .sheets import SheetsClient
 from .util import ET, RunLog, et_date, new_id, redact, to_float, utcnow
@@ -71,15 +71,35 @@ def _llm_call(cfg: Config, deps: Deps, log: RunLog, prompt: str, purpose: str) -
 
 # ---------------------------------------------------------------- inbox
 
+def _send_logged(deps: Deps, log: RunLog, purpose: str, to: str, subject: str, body: str,
+                 in_reply_to: Optional[str] = None) -> str:
+    """Send through SMTP, then record what the server accepted. Raises (and records nothing) if it was not accepted."""
+    mid = deps.mail_send(to, subject, body, in_reply_to=in_reply_to) if in_reply_to else deps.mail_send(to, subject, body)
+    mid = mid if isinstance(mid, str) else ""
+    log.report("email_sent", "%s to %s: %s" % (purpose, to, subject[:80]),
+               {"message_id": mid, "to": to, "subject": subject, "purpose": purpose})
+    return mid
+
+
+
 def process_inbox(cfg: Config, deps: Deps, log: RunLog, reports: List[Dict[str, Any]],
                   settings: Dict[str, Any], watchlist: Dict[str, str]) -> Dict[str, Any]:
     ok, mails = log.step("imap_read", deps.mail_fetch)
     if not ok:
         return settings
     done_ids = {_payload(r).get("message_id") for r in reports if r.get("kind") == "email_seen"}
+    bounce_ids = {_payload(r).get("message_id") for r in reports if r.get("kind") == "email_bounce"}
     handled, ignored = [], 0
     for m in mails:
         handled.append(m.uid)
+        if m.from_addr != cfg.command_from and is_bounce(m.from_addr, m.subject):  # a delivery-failure notice for something we sent: record it, never a command
+            if not (m.message_id and m.message_id in bounce_ids):
+                d = bounce_details(m.body, cfg.mail_address)
+                log.report("email_bounce", "delivery failed%s" % (" to " + d["recipient"] if d["recipient"] else ""),
+                           dict(d, message_id=m.message_id, subject=m.subject[:120]), level="warn")
+                if m.message_id:
+                    bounce_ids.add(m.message_id)
+            continue
         if m.from_addr != cfg.command_from or m.auth_failed:
             ignored += 1
             continue
@@ -107,8 +127,8 @@ def process_inbox(cfg: Config, deps: Deps, log: RunLog, reports: List[Dict[str, 
         if rejected:
             lines += ["", "Not applied:"] + ["- " + r for r in rejected]
         lines += ["", "Current settings: " + json.dumps(settings)]
-        log.step("smtp_reply", lambda: deps.mail_send(
-            cfg.command_from, "Re: " + m.subject, "\n".join(lines), in_reply_to=m.message_id or None))
+        log.step("smtp_reply", lambda: _send_logged(
+            deps, log, "command_ack", cfg.command_from, "Re: " + m.subject, "\n".join(lines), in_reply_to=m.message_id or None))
     if ignored:
         log.report("email_ignored", "%d email(s) from other senders ignored" % ignored)
     if handled:
@@ -222,7 +242,8 @@ def entries_step(cfg: Config, deps: Deps, log: RunLog, state: Dict[str, Any], se
                                     "source": i.source, "reason": "not selected by the model", "outcome": "not_a_buy"})
     if hits:
         body = "A buy proposed by the model was blocked by a hard guardrail:\n" + "\n".join("- " + h for h in hits)
-        log.step("smtp_guardrail_alert", lambda: deps.mail_send(cfg.command_from, "Anchorline guardrail alert", body))
+        log.step("smtp_guardrail_alert", lambda: _send_logged(deps, log, "guardrail_alert", cfg.command_from,
+                                                          "Anchorline guardrail alert", body))
     if placed == 0:
         quiet("no buy passed: " + ("; ".join(reasons[:4]) if reasons else "model proposed no buys"))
 
@@ -375,9 +396,9 @@ def run_report(cfg: Config, deps: Deps, force: bool = False) -> int:
         "cost": sum(to_float(c.get("cost_usd")) for c in on_day(state["costs"])),
         "skipped": skipped, "quiet_reasons": quiet_reasons, "paused": settings["paused"],
     })
-    ok, _ = log.step("smtp_report", lambda: deps.mail_send(cfg.report_to, subject, body))
+    ok, mid = log.step("smtp_report", lambda: _send_logged(deps, log, "daily_report", cfg.report_to, subject, body))
     if ok:
-        log.report("daily", subject, {"report_date": rdate, "body": body})
+        log.report("daily", subject, {"report_date": rdate, "body": body, "message_id": mid})
     return 0
 
 

@@ -130,6 +130,7 @@ export function analyze(t: Tabs, now: Date) {
   const label: Record<string, string> = {
     run: "Run completed", error: "Error", warn: "Warning", setting: "Setting changed", email_seen: "Email command handled",
     email_ignored: "Emails ignored (other senders)", daily: "Daily report sent", dry_run: "Dry-run exit logged", email_rejected: "Email not understood",
+    email_sent: "Email sent (accepted by SMTP)", email_bounce: "Email delivery failed (bounce)",
   };
   const timeline: TimelineEvent[] = t.reports
     .filter((r) => r.kind !== "snapshot" && validTs(r.ts))

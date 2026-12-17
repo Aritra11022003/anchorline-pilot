@@ -339,12 +339,56 @@ def test_pnl_comes_from_actual_fill_prices():
     assert out["buy_price"] == 93.10 and out["sell_price"] == 94.10 and out["pnl"] == 5.0
 
 
-def test_fill_activities_mismatch_or_absence_is_reported_not_hidden():
-    for mode, word in (("mismatch", "mismatch"), ("empty", "unverified")):
-        sheets = Sheets()
-        with pytest.raises(pt.Unresolved, match=word):
-            run(sheets=sheets, broker=Broker(activity_mode=mode))
-        assert phases(sheets)[-1] == "complete"  # flat and recorded; the verification gap is loud (exit 2)
+@pytest.mark.parametrize("mode,word", [("mismatch", "mismatch"), ("empty", "unverified")])
+def test_unverified_fills_never_produce_closed_rows_or_complete(mode, word):
+    sheets = Sheets()
+    with pytest.raises(pt.Unresolved, match=word):
+        run(sheets=sheets, broker=Broker(activity_mode=mode))
+    assert phases(sheets) == ["intent", "bought", "selling", "unresolved_reconciliation"]
+    assert "complete" not in phases(sheets) and sheets.tabs["Trades"] == []      # nothing written before verification
+    assert pt.unresolved_tests(sheets.tabs["Reports"]) != []                      # and it blocks the next test
+    abort("previous paper test is unresolved", sheets=sheets, broker=Broker())
+
+
+def test_flatten_reverifies_a_flat_unreconciled_test_and_completes_it_once_fills_are_confirmed():
+    sheets, broker = Sheets(), Broker(activity_mode="empty")
+    cfg, deps, runs, clock = make(sheets=sheets, broker=broker)
+    with pytest.raises(pt.Unresolved):
+        pt.run_round_trip(cfg, deps, runs, sim.WL)
+    n_orders = len(broker.submissions)
+    broker.activity_mode = "normal"          # Alpaca's activity feed catches up
+    clock.advance(120)
+    out = pt.flatten(cfg, deps, runs)
+    assert out["fill_check"] == "verified" and len(broker.submissions) == n_orders   # no new order placed
+    assert phases(sheets)[-1] == "complete" and [t["side"] for t in sheets.tabs["Trades"]] == ["buy", "sell"]
+    assert pt.unresolved_tests(sheets.tabs["Reports"]) == []
+
+
+def test_record_failure_is_unresolved_reconciliation_and_retry_does_not_duplicate_rows():
+    class Flaky(Sheets):
+        fail_sell = True
+        def append(self, tab, row):
+            if tab == "Trades" and row.get("side") == "sell" and self.fail_sell:
+                raise RuntimeError("down")
+            super().append(tab, row)
+    sheets, broker = Flaky(), Broker()
+    cfg, deps, runs, clock = make(sheets=sheets, broker=broker)
+    with pytest.raises(pt.Unresolved, match="NOT marked complete"):
+        pt.run_round_trip(cfg, deps, runs, sim.WL)
+    assert phases(sheets)[-1] == "unresolved_reconciliation" and [t["side"] for t in sheets.tabs["Trades"]] == ["buy"]
+    sheets.fail_sell = False
+    clock.advance(120)
+    pt.flatten(cfg, deps, runs)
+    assert [t["side"] for t in sheets.tabs["Trades"]] == ["buy", "sell"] and phases(sheets)[-1] == "complete"
+
+
+def test_unresolved_tests_recognises_every_non_final_phase():
+    for ph in ("intent", "bought", "selling", "flattening", "sell_incomplete", "unresolved_reconciliation"):
+        rows = [{"kind": "paper_test_state", "payload": json.dumps({"test_id": "t", "phase": ph})}]
+        assert pt.unresolved_tests(rows) == ["t"], ph
+    for ph in ("complete", "aborted_clean"):
+        rows = [{"kind": "paper_test_state", "payload": json.dumps({"test_id": "t", "phase": ph})}]
+        assert pt.unresolved_tests(rows) == [], ph
 
 
 # ------------------------------------------------------------------ sell side: failed, pending, and "closed only when flat"
@@ -438,7 +482,7 @@ def test_intent_write_failure_stops_before_any_order():  # P4
 
 def test_closing_trade_write_failure_is_unresolved_and_loud():  # P4
     sheets, broker = Sheets(fail_tabs={"Trades"}), Broker()
-    with pytest.raises(pt.Unresolved, match="record write\\(s\\) failed.*result JSON"):
+    with pytest.raises(pt.Unresolved, match="record write\\(s\\) failed.*result JSON"):  # fills verified, writes failed
         run(sheets=sheets, broker=broker)
     assert broker.pos.get("KO", 0) == 0   # the broker side still ended flat
 

@@ -16,6 +16,10 @@ or sees both with itself first. A stale read can only hide *later* rows, never e
 Anything we cannot establish is `unknown` and callers must treat `unknown` like `held` (fail closed): Sheets unreachable,
 our own row not visible, or a recent lock row that cannot be parsed (it could be a live holder we cannot see).
 
+Trust boundary (residual risk P13): the lock coordinates cooperating workers; it is NOT a security boundary. Anyone who
+can append to the Reports tab (holders of the Apps Script token, and anyone with edit access to the spreadsheet) can forge
+a `lock_release` row naming another holder and so cancel that holder's lock. See docs/paper-order-test.md.
+
 Expiry: a holder is live until its TTL passes. There is no heartbeat, on purpose: a heartbeat would let a hung process keep
 a lock for ever, and a lock that expires while an order is executing is the dangerous case. Instead, callers that place
 orders must call `require_time(n)` before each submission, which refuses unless at least n seconds of lock life remain.
@@ -72,7 +76,8 @@ def lock_state(reports: List[Dict[str, Any]], now: datetime) -> Tuple[List[str],
         p = _payload(r)
         holder, t = p.get("holder"), _parse(r.get("ts"))
         recent = i >= n - MALFORMED_TAIL_ROWS or (t is not None and (now - t) < timedelta(hours=1))
-        if not holder or (kind == KIND_ACQUIRE and t is None) or not p:
+        # a release with a bad timestamp is as dangerous as a bad acquire: it could be cancelling a live holder
+        if not holder or t is None or not p:
             if recent:
                 malformed.append("row %d (%s)" % (i, kind))
             continue

@@ -122,6 +122,8 @@ def test_require_time_enforces_remaining_lifetime():
     {"ts": "2026-12-17T14:59:30Z", "kind": "lock_acquire", "payload": json.dumps({"ttl": 900})},       # no holder
     {"ts": "2026-12-17T14:59:30Z", "kind": "lock_acquire", "payload": json.dumps({"holder": "X", "ttl": "soon"})},
     {"ts": "2026-12-17T14:59:30Z", "kind": "lock_release", "payload": ""},
+    {"ts": "2026-12-17T14:59:30.5Z", "kind": "lock_release", "payload": json.dumps({"holder": "A", "ttl": 900})},  # ms ts
+    {"ts": "", "kind": "lock_release", "payload": json.dumps({"holder": "A", "ttl": 900})},
 ])
 def test_malformed_recent_lock_row_makes_the_state_unknown(bad):  # P6
     sh = sim.Sheets()
@@ -301,3 +303,17 @@ def test_paper_test_buys_do_not_use_up_the_production_daily_entry_allowance():  
         return " ".join(r.get("outcome", "") for r in sheets.tabs["Decisions"])
     assert "would buy" in decisions(_four_buys(test_tag=True))
     assert "would buy" not in decisions(_four_buys(test_tag=False))   # control: four real buys do hit the limit
+
+
+def test_release_with_malformed_timestamp_cannot_remove_a_live_lock():
+    """Regression: a release naming a live holder but carrying a bad timestamp used to cancel that holder's lock."""
+    sh, c = sim.Sheets(), Clock()
+    a = lock(sh, "A", c)
+    assert a.acquire()[0] == L.ACQUIRED
+    sh.tabs["Reports"].append({"ts": "not-a-time", "kind": "lock_release", "run_id": "x",
+                               "payload": json.dumps({"holder": "A", "ttl": 900})})
+    rows = sh.read("Reports")
+    live, malformed = L.lock_state(rows, c.now())
+    assert malformed and "lock_release" in malformed[0]
+    status, why = lock(sh, "B", c).acquire()
+    assert status == L.UNKNOWN and "unparseable" in why     # B must not take the lock

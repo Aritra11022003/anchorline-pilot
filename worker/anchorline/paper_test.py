@@ -56,6 +56,7 @@ ORDER_STEP_MIN_LIFE_S = 150  # worst case for one order step is about 70 s (subm
 LOCK_EVIDENCE_S = 45 * 60  # a healthy chain takes the lock every 30 minutes during market hours
 TERMINAL = ("filled", "canceled", "expired", "rejected", "done_for_day", "replaced")
 RESOLVED_PHASES = ("complete", "aborted_clean")
+UNRESOLVED_RECON = "unresolved_reconciliation"  # deliberately NOT in RESOLVED_PHASES: blocks new tests until re-verified
 GH_RUN_STATUSES = ("in_progress", "queued", "waiting", "requested", "pending")
 APPROVAL_PATH = "controlled_test_human_approved_environment"
 
@@ -353,32 +354,41 @@ def _finalize(deps: Deps, log: RunLog, rec: Recorder, test_id: str, exit_reason:
     pnl = round((spx - bpx) * bq, 2)
     result.update(filled_qty=bq, buy_price=round(bpx, 4), sell_price=round(spx, 4), pnl=pnl, fill_check=check,
                   buy_order_ids=[o["id"] for o in buys], sell_order_ids=[o["id"] for o in sells])
+    if check != "verified":
+        # Flat at the broker, but the fills are not confirmed against Alpaca's activity feed. NOT complete: no closed
+        # Trades rows, and a non-resolved state that unresolved_tests() reports and flatten can re-verify later.
+        rec.state(UNRESOLVED_RECON, reason="fill verification %s" % check, **{k: result[k] for k in ("filled_qty", "buy_price", "sell_price", "pnl", "fill_check")})
+        log.report(TEST_TAG, "KO flat at Alpaca but fills %s; NOT recorded as complete" % check, result, level="warn")
+        raise Unresolved("account is flat but fill verification is %s; recorded as %s, NOT complete, no closed Trades rows "
+                         "written. Compare Alpaca's orders and activity page by hand, then run flatten to re-verify; "
+                         "result JSON: %s" % (check, UNRESOLVED_RECON, json.dumps(result, default=str)))
     trades = _read(deps, "Trades")
-    already = any(t.get("trade_id") == test_id and t.get("side") == "sell" for t in trades)
     news_url, source = result.get("news_url"), result.get("source")
-    if not already:
-        common = {"trade_id": test_id, "symbol": SYMBOL, "test": TEST_TAG, "approval_path": APPROVAL_PATH,
-                  "confidence": "", "news_url": news_url, "source": source, "fill_check": check,
-                  "reason": "controlled paper-order test (human-approved; not a model decision)"}
+    have = {t.get("side") for t in trades if t.get("trade_id") == test_id}
+    common = {"trade_id": test_id, "symbol": SYMBOL, "test": TEST_TAG, "approval_path": APPROVAL_PATH,
+              "confidence": "", "news_url": news_url, "source": source, "fill_check": check,
+              "reason": "controlled paper-order test (human-approved; not a model decision)"}
+    wrote = True
+    if "buy" not in have:
         wrote = log.write("Trades", dict(common, side="buy", qty=bq, price=round(bpx, 4), notional=round(bq * bpx, 2),
-                                         status="closed", order_id=",".join(o["id"] for o in buys)))
+                                         status="closed", order_id=",".join(o["id"] for o in buys))) and wrote
+    if "sell" not in have:
         wrote = log.write("Trades", dict(common, side="sell", qty=bq, price=round(spx, 4), entry_price=round(bpx, 4),
                                          entry_date=str(et_date(deps.now())), exit_reason=exit_reason, pnl=pnl,
                                          pnl_pct=round(spx / bpx - 1, 4) if bpx else 0, status="closed",
                                          order_id=",".join(o["id"] for o in sells))) and wrote
-        log.write("Decisions", {"symbol": SYMBOL, "action": "buy", "confidence": "", "news_url": news_url,
-                                "source": source, "reason": "controlled paper-order test (human-approved; not a model decision)",
-                                "outcome": "ordered %s" % test_id, "test": TEST_TAG}) and wrote
-        if not wrote:
-            rec.failed += 1
-    rec.state("complete", test_id=test_id, **{k: result[k] for k in ("filled_qty", "buy_price", "sell_price", "pnl", "fill_check")})
-    log.report(TEST_TAG, "KO round trip complete: %d shares, pnl %.2f, fills %s" % (bq, pnl, check), result)
-    if rec.failed:
-        raise Unresolved("trade is flat at Alpaca and was closed, but %d record write(s) failed; result JSON: %s"
-                         % (rec.failed, json.dumps(result, default=str)))
-    if check != "verified":
-        raise Unresolved("trade is flat and recorded, but fills are %s against Alpaca's FILL activities; check the "
-                         "Alpaca activity page; result JSON: %s" % (check, json.dumps(result, default=str)))
+    wrote = log.write("Decisions", {"symbol": SYMBOL, "action": "buy", "confidence": "", "news_url": news_url,
+                                    "source": source, "reason": "controlled paper-order test (human-approved; not a model decision)",
+                                    "outcome": "ordered %s" % test_id, "test": TEST_TAG}) and wrote
+    if not wrote or rec.failed:
+        rec.state(UNRESOLVED_RECON, reason="record writes failed", **{k: result[k] for k in ("filled_qty", "pnl", "fill_check")})
+        raise Unresolved("flat at Alpaca and fills verified, but %d record write(s) failed so the test is NOT marked complete; "
+                         "run flatten to retry the missing rows (existing rows are not duplicated); result JSON: %s"
+                         % (max(rec.failed, 1), json.dumps(result, default=str)))
+    if not rec.state("complete", **{k: result[k] for k in ("filled_qty", "buy_price", "sell_price", "pnl", "fill_check")}):
+        raise Unresolved("trade recorded but the `complete` state could not be written; run flatten to retry; result JSON: %s"
+                         % json.dumps(result, default=str))
+    log.report(TEST_TAG, "KO round trip complete: %d shares, pnl %.2f, fills verified" % (bq, pnl), result)
     return result
 
 

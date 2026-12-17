@@ -28,8 +28,15 @@ gate limits *this* workflow; it is not a substitute for restricting who has writ
 - reads `GET /repos/{repo}/environments/paper-order-test` and its deployment-branch policies, and aborts unless there is a required-reviewers rule, a custom branch policy, and that policy is exactly `main`;
 - aborts if the environment cannot be read at all (it never assumes);
 - aborts unless `GITHUB_REF` is `refs/heads/main`.
-If `GITHUB_TOKEN` is not allowed to read environment settings the run aborts here, before any order. That outcome is safe but would
-mean the check needs a different token; it cannot be known until the first dispatch.
+**Token permission check (what is and is not verified).** The workflow grants `contents: read` and `actions: read`. GitHub's docs for
+*Get an environment*, *List deployment branch policies*, and the workflow-runs endpoints each say only that read access to the repository
+is required; none names a separate permission, and `environments` is not a `GITHUB_TOKEN` permission key at all. So `actions: read` is
+the right permission for the workflow-runs endpoint, and the Environment endpoints are documented as needing only repository read access
+(which `contents: read` provides). I confirmed with my own token that the workflow-runs endpoint, all five status values and pagination
+fields work against this repository (read-only calls; `waiting`, `requested`, `pending`, `queued` return 0 now, `in_progress` returns the
+chain link). I could **not** confirm that a workflow `GITHUB_TOKEN` can read the Environment endpoints: the Environment does not exist yet
+(my own call returned 404, as expected) and a token's behaviour cannot be tested without dispatching a workflow, which is not authorised.
+If it cannot, the run aborts at the protection check before any order (fail closed), and the fix would be a read-only token secret you create.
 
 ## Safety design (what the code does)
 
@@ -38,11 +45,23 @@ mean the check needs a different token; it cannot be known until the first dispa
 3. **Intent first**: a `paper_test_state` row (`intent`) is written before any order; if it cannot be written nothing is submitted.
 4. **Recoverable orders**: deterministic client order ids `paper_test-<id>-buy`, `-sell-<n>`. If a submission's outcome is unknown the order is looked up by client id; a reused id is rejected by Alpaca, so a duplicate cannot be created.
 5. **Price protection**: limit orders, buy at most 1% above the last trade, sell at most 2% below; unfilled orders are cancelled and the order is **re-read** to its final state (a cancel never means "no more fills"). The test does not chase the price.
-6. **Closed only when flat**: the trade is recorded closed only after Alpaca shows KO = 0 and no open orders, using quantities and prices from Alpaca's orders, cross-checked against FILL activities (`fill_check`: verified / mismatch / unverified). No estimated prices.
+6. **Closed only when flat AND verified**: Trades rows and the `complete` state are written only after Alpaca shows KO = 0, no open orders, and the order fills agree with Alpaca's FILL activities. If the account is flat but verification is `mismatch` or `unverified`, no closed rows are written; the state becomes `unresolved_reconciliation`, which `unresolved_tests()` treats as unresolved (it blocks any new test) and the run exits 2. `flatten` re-verifies (no new order is placed when already flat) and completes it once fills agree. Missing Trades rows are retried without duplicating existing ones. Prices are never estimated.
 7. **Does not use a production daily entry**: test trades are tagged `test=paper_test` and excluded from the entry count.
 8. **Lock lifetime**: the test lock has a 420 s TTL and no heartbeat; a new order step starts only if at least 150 s remain, so the lock cannot lapse mid-order.
 9. **No model, no mail**: the workflow passes no Gemini or mail credentials, and the harness replaces those dependencies with functions that raise.
 10. **Controlled approval, not a model decision**: the confidence gate is satisfied at the floor by human approval; records leave `confidence` blank and carry `approval_path`.
+
+## Trust boundary of the lock (residual risk P13: forged release)
+
+The lock is mutual exclusion between *cooperating* workers, not a security boundary. Anyone who can append a row to the Reports
+tab can write a `lock_release` naming another holder and cancel that holder's lock (a release with a malformed timestamp is
+treated as unknown and blocks instead, but a well-formed forged one is indistinguishable from a real one). Who can write there:
+- anyone holding the Apps Script token (`APPS_SCRIPT_TOKEN`: the repository secret and the script property);
+- anyone with edit access to the spreadsheet itself (owner and any editors you have shared it with: **check the Share dialog**; I cannot see it);
+- anyone who can change the repository's workflows or secrets.
+Mitigations that exist: a forged release can only free the lock, it cannot grant it to a stranger; the test also requires the GitHub
+run state and lock rows to agree; the Environment approval is the human gate. Not mitigated: a malicious editor can defeat the lock.
+Keep the spreadsheet's editors to the people you trust with the paper account.
 
 ## Exit codes
 

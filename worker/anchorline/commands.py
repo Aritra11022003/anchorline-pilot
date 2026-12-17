@@ -28,6 +28,13 @@ class Parsed:
     recognised: bool = False
 
 
+# A whole line that is just the command: "PAUSE", "pause.", "Re: PAUSE", "Please resume trading". A sentence that merely
+# contains the word ("do not pause yet") does not match and goes to the model's extraction instead.
+_PAUSE_LINE = re.compile(
+    r"^\s*(?:(?:re|fw|fwd)\s*:\s*)*(?:please\s+)?(pause|resume)(?:\s+(?:all\s+)?(?:new\s+)?(?:trading|entries|trades|the\s+pilot))?\s*[.!]*\s*$",
+    re.I)
+
+
 def _strip_quotes(body: str) -> str:
     lines = []
     for line in body.splitlines():
@@ -40,10 +47,10 @@ def _strip_quotes(body: str) -> str:
 def parse_text(subject: str, body: str) -> Parsed:
     text = _strip_quotes(body)
     p = Parsed()
-    words = [w.strip().upper() for w in [subject] + text.splitlines()]
-    if "PAUSE" in words:
+    found = {m.group(1).upper() for line in [subject] + text.splitlines() if (m := _PAUSE_LINE.match(line))}
+    if "PAUSE" in found:  # if one mail somehow says both, the safe direction (no new entries) wins
         p.pause, p.recognised = True, True
-    elif "RESUME" in words:
+    elif "RESUME" in found:
         p.pause, p.recognised = False, True
     full = subject + "\n" + text
     m = re.search(r"max(?:imum)?[ _]entries(?:[ _]per[ _]day)?\s*(?:to|[:=])?\s*(\d+)", full, re.I)

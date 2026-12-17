@@ -12,6 +12,7 @@ from . import commands, gemini, learning, news
 from .alpaca import Alpaca
 from .config import Config, ConfigError, load_config, load_watchlist
 from .guardrails import MIN_CONFIDENCE, BuyContext, GuardrailError, evaluate_buy, exit_reason
+from .lock import ACQUIRED, WorkerLock
 from .mail import fetch_unseen, mark_seen, send_mail
 from .report import build_report
 from .sheets import SheetsClient
@@ -302,6 +303,22 @@ def run_trade(cfg: Config, deps: Deps) -> int:
     ok, clock = log.step("alpaca_clock", deps.alpaca.clock)
     if not ok:
         return 0
+    if not clock.get("is_open"):
+        return _trade_pass(cfg, deps, log, watchlist, clock)
+    # Market hours: take the worker lock so nothing else (for example the paper-order test) acts on the account
+    # while this pass reads state and may place orders. Held or unknown means skip this pass, never proceed.
+    lock = WorkerLock(deps.sheets, deps.now, "trade-" + log.run_id, sleep=deps.sleep)
+    status, other = lock.acquire()
+    if status != ACQUIRED:
+        print("Worker lock %s (%s); skipping this pass." % (status, other))
+        return 0
+    try:
+        return _trade_pass(cfg, deps, log, watchlist, clock)
+    finally:
+        lock.release()
+
+
+def _trade_pass(cfg: Config, deps: Deps, log: RunLog, watchlist: Dict[str, str], clock: Dict[str, Any]) -> int:
     ok, state = log.step("read_sheets", lambda: {t.lower(): deps.sheets.read(t) for t in
                                                  ("Trades", "Decisions", "Sources", "Reports")})
     if not ok:

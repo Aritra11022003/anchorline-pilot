@@ -1,0 +1,60 @@
+name: paper-test
+
+# Controlled Alpaca PAPER order test (KO, at most 5 shares, at most $600). Manual only.
+# Gated twice: the `paper-order-test` GitHub Environment must require a human reviewer, and the typed
+# confirmation must match exactly. It never reads or writes the DRY_RUN repository variable; the production
+# trade chain keeps running with vars.DRY_RUN.
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "run = KO round trip; flatten = close only what a failed test left open"
+        type: choice
+        options: [run, flatten]
+        default: run
+      confirm:
+        description: 'Type exactly "PAPER-ONLY KO 5" (run) or "FLATTEN KO" (flatten)'
+        type: string
+        required: true
+
+concurrency:
+  group: anchorline-paper-test
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read # only to see whether a production trade run is active
+
+jobs:
+  paper-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: paper-order-test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: worker/requirements.txt
+      - run: pip install -r worker/requirements.txt
+      - name: Paper order test
+        working-directory: worker
+        run: python -m anchorline.paper_test "$ACTION" --confirm "$CONFIRM"
+        env:
+          ACTION: ${{ inputs.action }}
+          CONFIRM: ${{ inputs.confirm }}
+          ANCHORLINE_PAPER_TEST: "1"
+          DRY_RUN: "0" # this process only; the repository variable is never touched
+          GITHUB_TOKEN: ${{ github.token }}
+          APPS_SCRIPT_URL: ${{ secrets.APPS_SCRIPT_URL }}
+          APPS_SCRIPT_TOKEN: ${{ secrets.APPS_SCRIPT_TOKEN }}
+          ALPACA_KEY_ID: ${{ secrets.ALPACA_KEY_ID }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+          ALPACA_BASE_URL: https://paper-api.alpaca.markets
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+          MAIL_ADDRESS: ${{ secrets.MAIL_ADDRESS }}
+          MAIL_APP_PASSWORD: ${{ secrets.MAIL_APP_PASSWORD }}
+          REPORT_TO: squad_1@pg27.mesaschool.co
+          COMMAND_FROM: squad_1@pg27.mesaschool.co

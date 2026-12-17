@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 from dataclasses import dataclass
@@ -12,6 +13,7 @@ from . import commands, gemini, learning, news
 from .alpaca import Alpaca
 from .config import Config, ConfigError, load_config, load_watchlist
 from .guardrails import MIN_CONFIDENCE, BuyContext, GuardrailError, evaluate_buy, exit_reason
+from .lock import ACQUIRED, WorkerLock
 from .mail import fetch_unseen, mark_seen, send_mail
 from .report import build_report
 from .sheets import SheetsClient
@@ -135,7 +137,9 @@ def entries_step(cfg: Config, deps: Deps, log: RunLog, state: Dict[str, Any], se
         return quiet("new entries are paused by PAUSE command")
     active = set(settings["watchlist_subset"] or watchlist)
     held = {p["symbol"] for p in positions} | {t["symbol"] for t in open_trades(state["trades"])}
-    entries_today = sum(1 for t in state["trades"] if t.get("side") == "buy" and t.get("date_et") == str(today))
+    # the controlled paper-order test (paper_test.py) must not use up a production daily entry
+    entries_today = sum(1 for t in state["trades"] if t.get("side") == "buy" and t.get("date_et") == str(today)
+                        and t.get("test") != "paper_test")
     limit = min(settings["max_entries_per_day"], 4)
     if entries_today >= limit:
         return quiet("daily entry limit reached (%d)" % limit)
@@ -302,6 +306,23 @@ def run_trade(cfg: Config, deps: Deps) -> int:
     ok, clock = log.step("alpaca_clock", deps.alpaca.clock)
     if not ok:
         return 0
+    if not clock.get("is_open"):
+        return _trade_pass(cfg, deps, log, watchlist, clock)
+    # Market hours: take the worker lock so nothing else (for example the paper-order test) acts on the account
+    # while this pass reads state and may place orders. Held or unknown means skip this pass, never proceed.
+    lock = WorkerLock(deps.sheets, deps.now, "trade-" + log.run_id, sleep=deps.sleep, meta={
+        "gh_run_id": os.environ.get("GITHUB_RUN_ID", ""), "gh_event": os.environ.get("GITHUB_EVENT_NAME", "")})
+    status, other = lock.acquire()
+    if status != ACQUIRED:
+        print("Worker lock %s (%s); skipping this pass." % (status, other))
+        return 0
+    try:
+        return _trade_pass(cfg, deps, log, watchlist, clock)
+    finally:
+        lock.release()
+
+
+def _trade_pass(cfg: Config, deps: Deps, log: RunLog, watchlist: Dict[str, str], clock: Dict[str, Any]) -> int:
     ok, state = log.step("read_sheets", lambda: {t.lower(): deps.sheets.read(t) for t in
                                                  ("Trades", "Decisions", "Sources", "Reports")})
     if not ok:

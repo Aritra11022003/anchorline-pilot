@@ -133,7 +133,7 @@ export function analyze(t: Tabs, now: Date) {
     paper_test: "Controlled paper-order test",
   };
   const timeline: TimelineEvent[] = t.reports
-    .filter((r) => r.kind !== "snapshot" && !String(r.kind).startsWith("lock_") && validTs(r.ts)) // worker lock rows are plumbing, not activity
+    .filter((r) => r.kind !== "snapshot" && !String(r.kind).startsWith("lock_") && r.kind !== "paper_test_state" && validTs(r.ts)) // lock and test state-machine rows are plumbing, not activity
     .map((r) => ({ ts: r.ts, kind: r.kind, level: r.level || "info", text: `${label[r.kind] ?? r.kind}${r.message ? `: ${r.message}` : ""}` }))
     .reverse()
     .slice(0, 30);

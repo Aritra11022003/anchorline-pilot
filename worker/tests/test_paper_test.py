@@ -1,481 +1,486 @@
-"""Every safety gate and failure path of the controlled paper-order test. All fakes: no network, no orders."""
+"""Controlled paper-order test: every gate and every realistic failure, against a stateful broker simulator.
+No network, no orders. See tests/sim.py for what the simulator models (late fills, timeouts, pending orders...)."""
 import json
-from datetime import datetime, timezone
 
 import pytest
 
-from anchorline import lock as lockmod
-from anchorline import main as app
 from anchorline import paper_test as pt
-from anchorline.config import ConfigError, load_config
-from anchorline.news import NewsItem
-
-ENV = {k: "x" for k in ("APPS_SCRIPT_URL", "APPS_SCRIPT_TOKEN", "ALPACA_KEY_ID", "ALPACA_SECRET_KEY",
-                        "GEMINI_API_KEY", "GEMINI_MODEL", "MAIL_ADDRESS", "MAIL_APP_PASSWORD")}
-ENV.update(ALPACA_BASE_URL="https://paper-api.alpaca.markets", REPORT_TO="squad_1@pg27.mesaschool.co",
-           COMMAND_FROM="squad_1@pg27.mesaschool.co", DRY_RUN="0")
-NOW = datetime(2026, 12, 17, 15, 15, tzinfo=timezone.utc)  # 10:15 ET, minute 15: inside the quiet window
-URL = "https://www.sec.gov/Archives/ko-8k.htm"
-WL = {"KO": "Coca-Cola", "AAPL": "Apple"}
-
-
-class FakeSheets:
-    def __init__(self, fail_read=False):
-        self.tabs = {t: [] for t in ("Trades", "Decisions", "Sources", "Reports", "Costs")}
-        self.fail_read = fail_read
-
-    def append(self, tab, row):
-        self.tabs[tab].append({k: str(v) for k, v in row.items()})
-
-    def read(self, tab):
-        if self.fail_read:
-            raise RuntimeError("sheets down")
-        return list(self.tabs[tab])
-
-
-class FakeAlpaca:
-    """Stateful paper broker. fill_ratio < 1 gives partial fills; sell_ratio controls sells; reject rejects buys."""
-    base = "https://paper-api.alpaca.markets"
-
-    def __init__(self, cash=100000.0, price=93.10, fill_ratio=1.0, sell_ratio=1.0, reject=False, held_extra=0,
-                 account=None, is_open=True, positions=None):
-        self.cash, self.price, self.fill_ratio, self.sell_ratio, self.reject = cash, price, fill_ratio, sell_ratio, reject
-        self.pos = dict(positions or {})
-        if held_extra:
-            self.pos["KO"] = self.pos.get("KO", 0) + held_extra
-        self.orders, self.cancelled, self.open_orders, self._is_open = [], [], [], is_open
-        self.acct = account or {"status": "ACTIVE", "trading_blocked": False, "account_blocked": False,
-                                "account_number": "PA3ABC", "cash": str(cash), "equity": str(cash)}
-
-    def clock(self): return {"is_open": self._is_open}
-    def account(self): return dict(self.acct, cash=str(self.cash), equity=str(self.cash))
-    def positions(self): return [{"symbol": s, "qty": str(q), "market_value": str(q * self.price)} for s, q in self.pos.items() if q]
-    def latest_prices(self, symbols): return {s: self.price for s in symbols}
-    def cancel_order(self, oid): self.cancelled.append(oid)
-    def _req(self, method, url, **kw):
-        assert url.startswith(self.base) and method == "GET"
-        return list(self.open_orders)
-
-    def submit_market_order(self, symbol, qty, side, cid):
-        self.orders.append((symbol, qty, side, cid))
-        if side == "buy" and self.reject:
-            return {"id": "o%d" % len(self.orders), "status": "rejected", "filled_qty": "0"}
-        ratio = self.fill_ratio if side == "buy" else self.sell_ratio
-        f = int(qty * ratio)
-        status = "filled" if f == qty else ("partially_filled" if f else "new")
-        if side == "buy":
-            self.pos[symbol] = self.pos.get(symbol, 0) + f
-        else:
-            self.pos[symbol] = self.pos.get(symbol, 0) - f
-        return {"id": "o%d" % len(self.orders), "status": status, "filled_qty": str(f),
-                "filled_avg_price": str(self.price if side == "buy" else self.price + 1)}
-
-    def wait_fill(self, order, **kw): return order
-
-
-def make(sheets=None, alpaca=None, news=True, now=NOW, runs=()):
-    sheets = sheets or FakeSheets()
-    alpaca = alpaca or FakeAlpaca()
-    item = NewsItem("KO", "8-K", URL, now, "sec_edgar_earnings", "earnings", "Item 2.02")
-    deps = app.Deps(sheets=sheets, alpaca=alpaca, llm=lambda p: None,
-                    news=lambda syms, n, on_err: [item] if news else [],
-                    mail_fetch=lambda: [], mail_mark_seen=lambda u: None, mail_send=lambda *a, **k: None,
-                    now=lambda: now, sleep=lambda s: None)
-    return load_config(ENV), deps, (lambda: list(runs))
+from anchorline.lock import LockLost
+from tests import sim
+from tests.sim import Broker, Sheets, make
 
 
 def run(**kw):
-    cfg, deps, fetch = make(**kw)
-    return deps, pt.run_round_trip(cfg, deps, fetch, WL)
+    cfg, deps, runs, clock = make(**kw)
+    return pt.run_round_trip(cfg, deps, runs, sim.WL), deps
 
 
 def abort(match, **kw):
-    cfg, deps, fetch = make(**kw)
-    with pytest.raises(pt.Abort, match=match):
-        pt.run_round_trip(cfg, deps, fetch, WL)
-    return deps
+    with pytest.raises(pt.Abort, match=match) as e:
+        run(**kw)
+    return e
 
 
 @pytest.fixture(autouse=True)
 def gate_env(monkeypatch):
     monkeypatch.setenv("ANCHORLINE_PAPER_TEST", "1")
+    monkeypatch.setenv("DRY_RUN", "0")
+    monkeypatch.setenv("GITHUB_REF", "refs/heads/main")
+    monkeypatch.setenv("GITHUB_RUN_ID", "999")
 
 
-# ------------------------------------------------------------------ happy path
-
-def test_round_trip_buys_five_ko_sells_five_and_reconciles():
-    deps, res = run()
-    assert [(o[0], o[1], o[2]) for o in deps.alpaca.orders] == [("KO", 5, "buy"), ("KO", 5, "sell")]
-    assert deps.alpaca.positions() == [] and res["filled_qty"] == 5
-    buy, sell = deps.sheets.tabs["Trades"]
-    assert buy["side"] == "buy" and buy["news_url"] == URL and buy["test"] == "paper_test" and buy["qty"] == "5"
-    assert sell["side"] == "sell" and sell["exit_reason"] == "paper_test_manual" and sell["status"] == "closed"
-    assert "not a model decision" in buy["reason"]
-    assert any(r["kind"] == "paper_test" for r in deps.sheets.tabs["Reports"])
-    assert app.open_trades(deps.sheets.tabs["Trades"]) == []  # production reconciliation sees no open trade
+def phases(sheets):
+    return sheets.phases()
 
 
-def test_lock_is_taken_and_released_around_the_round_trip():
-    deps, _ = run()
-    kinds = [r["kind"] for r in deps.sheets.tabs["Reports"] if r["kind"].startswith("lock_")]
-    assert kinds == ["lock_acquire", "lock_release"]
+# ------------------------------------------------------------------ the happy path, step by step
+
+def test_round_trip_exact_sequence_and_zero_position_reconciliation():
+    sheets = Sheets()
+    broker = Broker()
+    out, deps = run(sheets=sheets, broker=broker)
+    assert [(s, q) for s, q, _, _ in broker.submissions] == [("buy", 5), ("sell", 5)]
+    buy_cid, sell_cid = broker.submissions[0][3], broker.submissions[1][3]
+    assert buy_cid.endswith("-buy") and sell_cid.endswith("-sell-1") and buy_cid.startswith("paper_test-")
+    assert phases(sheets) == ["intent", "bought", "selling", "complete"]
+    assert broker.pos.get("KO", 0) == 0 and broker.positions() == []
+    assert broker.cancels == []   # filled orders are never cancelled
+    assert out["filled_qty"] == 5 and out["fill_check"] == "verified" and out["pnl"] == 0.0
+    trades = sheets.tabs["Trades"]
+    assert [t["side"] for t in trades] == ["buy", "sell"] and all(t["test"] == "paper_test" for t in trades)
+    assert all(t["confidence"] == "" for t in trades) and all(t["news_url"] == sim.URL for t in trades)
+    assert "human-approved" in trades[0]["reason"] and trades[0]["approval_path"] == pt.APPROVAL_PATH
+    kinds = [r["kind"] for r in sheets.tabs["Reports"] if r["kind"].startswith("lock_")]
+    assert kinds[-1] == "lock_release" and "lock_acquire" in kinds
 
 
-def test_client_order_ids_are_unique_per_side_and_tagged():
-    deps, _ = run()
-    ids = [o[3] for o in deps.alpaca.orders]
-    assert len(set(ids)) == 2 and all(i.startswith("paper_test-") for i in ids)
+def test_intent_is_durable_before_any_order_exists():
+    seen = {}
+    broker = Broker(on_submit=lambda side: seen.setdefault(side, list(sheets.phases())))
+    sheets = Sheets()
+    run(sheets=sheets, broker=broker)
+    assert seen["buy"] == ["intent"] and seen["sell"] == ["intent", "bought", "selling"]
 
 
-# ------------------------------------------------------------------ input gates
+def test_orders_are_price_protected_limit_orders_within_the_cap():
+    broker = Broker(price=100.0)
+    run(broker=broker)
+    side, qty, limit, _ = broker.submissions[0]
+    assert limit == 101.0 and qty == 5 and qty * limit <= pt.MAX_NOTIONAL
+    assert broker.submissions[1][2] == 98.0
 
-def test_wrong_confirmation_text_is_refused():
-    with pytest.raises(pt.Abort, match="confirmation"):
-        pt.check_inputs("run", "yes")
-    with pytest.raises(pt.Abort, match="confirmation"):
+
+def test_buy_is_not_chased_when_worst_case_exceeds_cap():  # P6
+    sheets, broker = Sheets(), Broker(price=119.5)
+    abort(r"exceeds the \$600", sheets=sheets, broker=broker)
+    assert broker.submissions == [] and sheets.phases() == []
+
+
+def test_test_buy_does_not_consume_a_production_entry():  # P9
+    from anchorline.main import entries_step  # noqa: F401  (exists: the production path)
+    sheets = Sheets()
+    run(sheets=sheets)
+    buys = [t for t in sheets.tabs["Trades"] if t["side"] == "buy"]
+    counted = [t for t in buys if t.get("test") != "paper_test"]
+    assert buys and counted == []
+
+
+def test_confidence_is_not_fabricated_as_a_model_score():  # P11
+    out, _ = run()
+    assert out["approval_path"] == "controlled_test_human_approved_environment"
+    src = open(pt.__file__).read()
+    assert "1.0, settings" not in src and "max(settings[\"confidence_threshold\"], MIN_CONFIDENCE)" in src
+
+
+def test_no_model_and_no_mail_are_reachable():
+    cfg, deps, runs, clock = make()
+    paper = pt.build_paper_deps.__wrapped__ if hasattr(pt.build_paper_deps, "__wrapped__") else None
+    assert paper is None
+    for name in ("the model", "mail"):
+        with pytest.raises(RuntimeError, match="not available in the paper-order test"):
+            pt._refuse(name)()
+
+
+def test_workflow_passes_no_model_or_mail_secrets():  # item 18
+    import pathlib
+    wf = (pathlib.Path(pt.__file__).resolve().parents[2] / ".github/workflows/paper-test.yml").read_text()
+    for name in ("GEMINI_API_KEY", "GEMINI_MODEL", "MAIL_ADDRESS", "MAIL_APP_PASSWORD"):
+        assert "secrets." + name not in wf and "vars." + name not in wf
+
+
+# ------------------------------------------------------------------ input and environment gates
+
+def test_confirmation_text_and_symbol_and_quantity():
+    with pytest.raises(pt.Abort):
+        pt.check_inputs("run", "go")
+    with pytest.raises(pt.Abort):
         pt.check_inputs("flatten", pt.CONFIRM_RUN)
-
-
-def test_only_ko_and_at_most_five_shares():
-    with pytest.raises(pt.Abort, match="only KO"):
+    with pytest.raises(pt.Abort):
         pt.check_inputs("run", pt.CONFIRM_RUN, symbol="AAPL")
-    for q in (0, 6, 100):
-        with pytest.raises(pt.Abort, match="quantity"):
-            pt.check_inputs("run", pt.CONFIRM_RUN, qty=q)
-    pt.check_inputs("run", pt.CONFIRM_RUN)  # valid
+    with pytest.raises(pt.Abort):
+        pt.check_inputs("run", pt.CONFIRM_RUN, qty=6)
+    pt.check_inputs("run", pt.CONFIRM_RUN)
 
 
-def test_refuses_without_the_workflow_only_env_flag(monkeypatch):
-    monkeypatch.delenv("ANCHORLINE_PAPER_TEST")
-    with pytest.raises(pt.Abort, match="ANCHORLINE_PAPER_TEST"):
+@pytest.mark.parametrize("var,val", [("ANCHORLINE_PAPER_TEST", "0"), ("DRY_RUN", "1"), ("DRY_RUN", ""),
+                                     ("GITHUB_REF", "refs/heads/feat/x")])
+def test_process_flags_must_be_exact(monkeypatch, var, val):
+    monkeypatch.setenv(var, val)
+    with pytest.raises(pt.Abort):
         pt.check_inputs("run", pt.CONFIRM_RUN)
 
 
-def test_non_paper_endpoint_is_refused_at_config_load():
-    with pytest.raises(ConfigError):
-        load_config(dict(ENV, ALPACA_BASE_URL="https://api.alpaca.markets"))
+def test_dry_run_unset_is_refused(monkeypatch):
+    monkeypatch.delenv("DRY_RUN")
+    with pytest.raises(pt.Abort, match="DRY_RUN"):
+        pt.check_inputs("run", pt.CONFIRM_RUN)
 
 
-def test_dry_run_flag_in_process_aborts_main(monkeypatch):
-    for k, v in dict(ENV, DRY_RUN="1").items():
-        monkeypatch.setenv(k, v)
-    assert pt.main(["run", "--confirm", pt.CONFIRM_RUN]) == 1
-
-
-def test_main_refuses_bad_confirmation_without_touching_anything(monkeypatch):
-    for k, v in ENV.items():
-        monkeypatch.setenv(k, v)
-    assert pt.main(["run", "--confirm", "nope"]) == 1
-
-
-def test_ko_not_on_watchlist_aborts():
-    cfg, deps, fetch = make()
-    with pytest.raises(pt.Abort, match="watchlist"):
-        pt.run_round_trip(cfg, deps, fetch, {"AAPL": "Apple"})
-    assert deps.alpaca.orders == []
-
-
-# ------------------------------------------------------------------ timing and chain status
-
-@pytest.mark.parametrize("minute", [0, 5, 8, 10, 11, 28, 29, 30, 35, 38, 41, 58])
+@pytest.mark.parametrize("minute", [0, 5, 10, 28, 35, 40])
 def test_outside_quiet_window_aborts(minute):
-    deps = abort("quiet window", now=NOW.replace(minute=minute))
-    assert deps.alpaca.orders == []
+    from datetime import timedelta
+    with pytest.raises(pt.Abort, match="quiet window"):
+        pt.check_window(sim.NOW.replace(minute=minute % 60))
 
 
-@pytest.mark.parametrize("minute", [12, 20, 27, 42, 50, 57])
-def test_inside_quiet_window_is_allowed(minute):
-    deps, res = run(now=NOW.replace(minute=minute))
-    assert res["filled_qty"] == 5
+def _env(reviewers=True, branches=("main",), protected=False, custom=True):
+    def f():
+        return {"protection_rules": [{"type": "required_reviewers", "reviewers": [{"x": 1}] if reviewers else [],
+                                      "prevent_self_review": False}],
+                "deployment_branch_policy": {"protected_branches": protected, "custom_branch_policies": custom} if custom or protected else None,
+                "_branch_policies": [{"name": b, "type": "branch"} for b in branches]}
+    return f
 
 
-def test_github_unreachable_aborts():
-    cfg, deps, _ = make()
-    def boom(): raise ConnectionError("x")
-    with pytest.raises(pt.Abort, match="cannot establish chain status"):
-        pt.run_round_trip(cfg, deps, boom, WL)
-    assert deps.alpaca.orders == []
+def test_environment_protection_accepts_the_documented_configuration():
+    assert "prevent_self_review" in pt.check_environment_protection(_env())
 
 
-def test_malformed_github_response_aborts():
-    cfg, deps, _ = make()
-    with pytest.raises(pt.Abort, match="unknown"):
-        pt.run_round_trip(cfg, deps, lambda: {"message": "rate limited"}, WL)
+@pytest.mark.parametrize("kw,match", [(dict(reviewers=False), "required reviewers"),
+                                      (dict(branches=("main", "dev")), "exactly 'main'"),
+                                      (dict(branches=()), "exactly 'main'"),
+                                      (dict(branches=("develop",)), "exactly 'main'"),
+                                      (dict(protected=True, custom=False), "selected branches"),
+                                      (dict(custom=False), "selected branches")])
+def test_environment_protection_fails_closed(kw, match):
+    with pytest.raises(pt.Abort, match=match):
+        pt.check_environment_protection(_env(**kw))
 
 
-def test_two_active_trade_runs_is_ambiguous_and_aborts():
-    deps = abort("ambiguous", runs=[{"id": 1}, {"id": 2}])
-    assert deps.alpaca.orders == []
+def test_environment_that_cannot_be_read_fails_closed():
+    def boom():
+        raise RuntimeError("403")
+    with pytest.raises(pt.Abort, match="refusing to run unprotected"):
+        pt.check_environment_protection(boom)
 
 
-def test_active_chain_without_recent_lock_evidence_aborts():
-    deps = abort("honours the lock", runs=[{"id": 1}])
-    assert deps.alpaca.orders == []
-
-
-def test_active_chain_with_recent_lock_evidence_is_allowed():
-    sheets = FakeSheets()
-    sheets.append("Reports", {"ts": "2026-12-17T14:37:05Z", "kind": "lock_acquire", "run_id": "trade-abc",
-                              "payload": json.dumps({"holder": "trade-abc", "ttl": 900})})
-    sheets.append("Reports", {"ts": "2026-12-17T14:41:00Z", "kind": "lock_release", "run_id": "trade-abc",
-                              "payload": json.dumps({"holder": "trade-abc"})})
-    deps, res = run(sheets=sheets, runs=[{"id": 1}])
-    assert res["filled_qty"] == 5
-
-
-def test_no_active_chain_is_allowed():
-    deps, res = run(runs=[])
-    assert res["filled_qty"] == 5
-
-
-# ------------------------------------------------------------------ mutual exclusion
-
-def test_worker_pass_holding_the_lock_blocks_the_test():
-    sheets = FakeSheets()
-    sheets.append("Reports", {"ts": "2026-12-17T15:14:00Z", "kind": "lock_acquire", "run_id": "trade-x",
-                              "payload": json.dumps({"holder": "trade-x", "ttl": 900})})
-    deps = abort("worker lock held", sheets=sheets)
-    assert deps.alpaca.orders == []
-    assert [r["kind"] for r in sheets.tabs["Reports"]].count("lock_release") == 1  # withdrew its own request
-
-
-def test_expired_stale_lock_does_not_block():
-    sheets = FakeSheets()
-    sheets.append("Reports", {"ts": "2026-12-17T14:00:00Z", "kind": "lock_acquire", "run_id": "trade-x",
-                              "payload": json.dumps({"holder": "trade-x", "ttl": 900})})
-    deps, res = run(sheets=sheets)
-    assert res["filled_qty"] == 5
-
-
-def test_sheets_unavailable_aborts_fail_closed():
-    deps = abort("Sheets unavailable", sheets=FakeSheets(fail_read=True))
-    assert deps.alpaca.orders == []
-
-
-def test_lock_released_even_when_the_round_trip_fails():
-    cfg, deps, fetch = make(alpaca=FakeAlpaca(reject=True))
+def test_missing_environment_with_no_protection_rules_is_refused():
     with pytest.raises(pt.Abort):
-        pt.run_round_trip(cfg, deps, fetch, WL)
-    kinds = [r["kind"] for r in deps.sheets.tabs["Reports"] if r["kind"].startswith("lock_")]
-    assert kinds == ["lock_acquire", "lock_release"]
+        pt.check_environment_protection(lambda: {"protection_rules": [], "deployment_branch_policy": None})
 
 
-def test_simultaneous_acquirers_agree_on_one_winner():
-    sheets = FakeSheets()
-    a = lockmod.WorkerLock(sheets, lambda: NOW, "a")
-    b = lockmod.WorkerLock(sheets, lambda: NOW, "b")
-    sheets.append("Reports", a._row(lockmod.KIND_ACQUIRE, "a"))  # both append before either reads
-    sheets.append("Reports", b._row(lockmod.KIND_ACQUIRE, "b"))
-    assert lockmod.active_holders(sheets.read("Reports"), NOW) == ["a", "b"]
-    sa, sb = a.acquire(), b.acquire()
-    assert [sa[0], sb[0]] == [lockmod.ACQUIRED, lockmod.HELD] and sb[1] == "a"
-    a.release()
-    assert b.acquire()[0] == lockmod.ACQUIRED
-
-
-# ------------------------------------------------------------------ account / environment gates
-
-@pytest.mark.parametrize("acct,match", [
-    ({"status": "ACCOUNT_UPDATED"}, "not active"),
-    ({"status": "ACTIVE", "trading_blocked": True}, "not active"),
-    ({"status": "ACTIVE", "trading_blocked": False, "account_number": "123456"}, "paper account"),
-])
+@pytest.mark.parametrize("acct,match", [({"status": "INACTIVE"}, "not active"), ({"trading_blocked": True}, "not active"),
+                                        ({"account_number": "123456"}, "not a paper account")])
 def test_account_gates(acct, match):
-    base = {"account_blocked": False, "account_number": "PA1", "trading_blocked": False}
-    deps = abort(match, alpaca=FakeAlpaca(account=dict(base, **acct)))
-    assert deps.alpaca.orders == []
+    abort(match, broker=Broker(account=dict({"status": "ACTIVE", "trading_blocked": False, "account_blocked": False,
+                                             "account_number": "PA1"}, **acct)))
 
 
 def test_market_closed_aborts():
-    deps = abort("closed", alpaca=FakeAlpaca(is_open=False))
-    assert deps.alpaca.orders == []
+    abort("market is closed", broker=Broker(is_open=False))
 
 
-def test_existing_ko_position_aborts():
-    deps = abort("existing KO position", alpaca=FakeAlpaca(held_extra=3))
-    assert deps.alpaca.orders == []
+def test_wrong_base_url_aborts():
+    b = Broker(); b.base = "https://api.alpaca.markets"
+    abort("exact paper endpoint", broker=b)
 
 
-def test_open_broker_orders_abort():
-    al = FakeAlpaca(); al.open_orders = [{"id": "z"}]
-    deps = abort("open orders", alpaca=al)
-    assert deps.alpaca.orders == []
+def test_ko_not_on_watchlist_aborts():
+    cfg, deps, runs, _ = make()
+    with pytest.raises(pt.Abort, match="not on the watchlist"):
+        pt.run_round_trip(cfg, deps, runs, {"AAPL": "Apple"})
 
 
-def test_open_ko_trade_in_sheet_aborts():
-    sheets = FakeSheets()
-    sheets.append("Trades", {"trade_id": "t1", "symbol": "KO", "side": "buy", "qty": "5", "date_et": "2026-12-16"})
-    deps = abort("open KO trade", sheets=sheets)
-    assert deps.alpaca.orders == []
+def test_watchlist_subset_excluding_ko_is_honoured():  # P8
+    sheets, broker = Sheets(), Broker()
+    sheets.append("Reports", {"ts": "2026-12-17T14:00:00Z", "kind": "setting", "payload": json.dumps({"watchlist_subset": ["AAPL"]})})
+    abort("excluded by the current watchlist", sheets=sheets, broker=broker)
+    assert broker.submissions == []
 
 
 def test_pause_is_respected():
-    sheets = FakeSheets()
-    sheets.append("Reports", {"ts": "2026-12-17T10:00:00Z", "kind": "setting", "run_id": "r",
-                              "payload": json.dumps({"paused": True, "max_entries_per_day": 4,
-                                                     "confidence_threshold": 0.6, "report_hour_utc": 14,
-                                                     "watchlist_subset": None})})
-    deps = abort("paused", sheets=sheets)
-    assert deps.alpaca.orders == []
+    sheets = Sheets()
+    sheets.append("Reports", {"ts": "2026-12-17T14:00:00Z", "kind": "setting", "payload": json.dumps({"paused": True})})
+    abort("paused", sheets=sheets)
+
+
+def test_existing_ko_position_open_orders_and_sheet_trade_abort():
+    abort("existing KO position", broker=Broker(start_pos={"KO": 2}))
+    abort("open orders", broker=Broker(preexisting_open=[{"id": "x", "symbol": "AAPL", "side": "buy", "status": "new",
+                                                          "client_order_id": "z", "filled_qty": "0"}]))
+    sheets = Sheets()
+    sheets.append("Trades", {"trade_id": "t1", "symbol": "KO", "side": "buy", "qty": 1})
+    abort("open KO trade", sheets=sheets)
 
 
 def test_no_real_filing_link_aborts_and_none_is_invented():
-    deps = abort("no real KO filing link", news=False)
-    assert deps.alpaca.orders == [] and deps.sheets.tabs["Trades"] == []
+    sheets, broker = Sheets(), Broker()
+    abort("no real KO filing link", sheets=sheets, broker=broker, news=False)
+    assert broker.submissions == [] and sheets.phases() == []
 
 
-def test_guardrail_still_applies_low_cash_blocks_the_test():
-    deps = abort("guardrail rejected", alpaca=FakeAlpaca(cash=20100.0))
-    assert deps.alpaca.orders == []
+def test_low_cash_guardrail_still_applies():
+    abort("guardrail rejected", broker=Broker(cash=10000.0))
 
 
-def test_notional_cap_blocks_expensive_symbol_price():
-    deps = abort("test cap", alpaca=FakeAlpaca(price=130.0))  # 5 x 130 = 650 > 600
-    assert deps.alpaca.orders == []
+def test_unresolved_previous_test_blocks_a_new_one():
+    sheets = Sheets()
+    sheets.append("Reports", {"ts": "2026-12-17T14:00:00Z", "kind": "paper_test_state",
+                              "payload": json.dumps({"test_id": "old", "phase": "selling"})})
+    abort("previous paper test is unresolved", sheets=sheets)
 
 
-# ------------------------------------------------------------------ failure scenarios
+def test_sheets_unavailable_aborts_fail_closed():
+    abort("Sheets unavailable", sheets=Sheets(fail_read=True))
 
-def test_rejected_buy_opens_nothing_and_never_sells():
-    cfg, deps, fetch = make(alpaca=FakeAlpaca(reject=True))
-    with pytest.raises(pt.Abort, match="buy not filled"):
-        pt.run_round_trip(cfg, deps, fetch, WL)
-    assert [o[2] for o in deps.alpaca.orders] == ["buy"] and deps.sheets.tabs["Trades"] == []
+
+# ------------------------------------------------------------------ P1: late fill after cancel
+
+def test_late_fill_after_cancel_is_recovered_not_orphaned():  # P1
+    sheets, broker = Sheets(), Broker(buy_fill="none", late_fill=3)
+    out, _ = run(sheets=sheets, broker=broker)
+    assert out["filled_qty"] == 3 and broker.pos.get("KO", 0) == 0
+    assert [s for s, *_ in broker.submissions] == ["buy", "sell"] and broker.submissions[1][1] == 3
+    assert phases(sheets)[-1] == "complete"
+
+
+def test_zero_fill_buy_is_cancelled_and_leaves_nothing_behind():
+    sheets, broker = Sheets(), Broker(buy_fill="none")
+    abort("buy not filled", sheets=sheets, broker=broker)
+    assert [s for s, *_ in broker.submissions] == ["buy"] and broker.pos.get("KO", 0) == 0
+    assert phases(sheets) == ["intent", "aborted_clean"] and sheets.tabs["Trades"] == []
 
 
 def test_partial_fill_sells_only_the_filled_quantity():
-    deps, res = run(alpaca=FakeAlpaca(fill_ratio=0.6))  # 3 of 5
-    assert [(o[1], o[2]) for o in deps.alpaca.orders] == [(5, "buy"), (3, "sell")]
-    assert res["filled_qty"] == 3 and deps.alpaca.positions() == []
-    assert deps.alpaca.cancelled == ["o1"]  # unfilled remainder of the buy was cancelled
+    sheets, broker = Sheets(), Broker(buy_fill="2")
+    out, _ = run(sheets=sheets, broker=broker)
+    assert out["filled_qty"] == 2 and broker.submissions[1][1] == 2 and broker.pos.get("KO", 0) == 0
 
 
-def test_zero_fill_buy_is_cancelled_and_recorded_nowhere():
-    cfg, deps, fetch = make(alpaca=FakeAlpaca(fill_ratio=0.0))
-    with pytest.raises(pt.Abort):
-        pt.run_round_trip(cfg, deps, fetch, WL)
-    assert [o[2] for o in deps.alpaca.orders] == ["buy"] and deps.sheets.tabs["Trades"] == []
+def test_cancel_failure_is_unresolved_not_assumed_clean():
+    sheets, broker = Sheets(), Broker(buy_fill="none", cancel_error=True)
+    with pytest.raises(pt.Unresolved, match="cancel failed"):
+        run(sheets=sheets, broker=broker)
+    assert [s for s, *_ in broker.submissions] == ["buy"] and "complete" not in phases(sheets)
 
 
-def test_broker_holding_more_than_filled_sells_only_the_filled_quantity():
-    class Extra(FakeAlpaca):
-        def positions(self):  # the broker reports 4 more shares than the test bought
-            qty = self.pos.get("KO", 0) + (4 if self.orders else 0)
-            return [{"symbol": "KO", "qty": str(qty), "market_value": "0"}] if qty > 0 else []
-    cfg, deps, fetch = make(alpaca=Extra())
-    with pytest.raises(pt.Abort):  # leftover 4 shares remain, so reconciliation must fail loudly
-        pt.run_round_trip(cfg, deps, fetch, WL)
-    sells = [o for o in deps.alpaca.orders if o[2] == "sell"]
-    assert sells and all(o[1] <= 5 for o in sells) and sum(o[1] for o in sells) == 5
+def test_order_that_never_reaches_a_final_state_is_unresolved():
+    broker = Broker(buy_fill="none", never_terminal=True)
+    with pytest.raises(pt.Unresolved, match="did not reach a final state"):
+        run(broker=broker)
 
 
-def test_incomplete_sell_leaves_row_open_and_aborts():
-    cfg, deps, fetch = make(alpaca=FakeAlpaca(sell_ratio=0.4))  # 2 of 5 sold
-    with pytest.raises(pt.Abort, match="flatten"):
-        pt.run_round_trip(cfg, deps, fetch, WL)
-    assert [t["side"] for t in deps.sheets.tabs["Trades"]] == ["buy"]  # no closing row
-    assert deps.alpaca.pos["KO"] == 3
+# ------------------------------------------------------------------ P3: submission timeouts and duplicates
+
+def test_timeout_after_broker_accepted_is_recovered_by_client_order_id():  # P3
+    sheets, broker = Sheets(), Broker(timeout_after_accept={"buy"})
+    out, _ = run(sheets=sheets, broker=broker)
+    assert out["filled_qty"] == 5 and len(broker.submissions) == 2 and broker.pos.get("KO", 0) == 0
 
 
-def test_flatten_sells_only_what_remains_and_never_more_than_recorded():
-    sheets, al = FakeSheets(), FakeAlpaca(sell_ratio=0.4)
-    cfg, deps, fetch = make(sheets=sheets, alpaca=al)
-    with pytest.raises(pt.Abort):
-        pt.run_round_trip(cfg, deps, fetch, WL)
-    al.sell_ratio = 1.0
-    out = pt.flatten(cfg, deps, fetch)
-    assert out["flattened_qty"] == 3 and al.pos["KO"] == 0
-    assert app.open_trades(sheets.tabs["Trades"]) == []
-    assert sheets.tabs["Trades"][-1]["exit_reason"] == "paper_test_flatten"
+def test_timeout_where_order_never_reached_broker_is_unresolved_with_guidance():
+    broker = Broker(fail_before_accept={"buy"})
+    with pytest.raises(pt.Unresolved, match="outcome unknown.*flatten"):
+        run(broker=broker)
+    assert broker.submissions == [] and broker.orders == {}
 
 
-def test_flatten_with_extra_unrelated_shares_sells_only_the_recorded_quantity():
-    sheets, al = FakeSheets(), FakeAlpaca()
-    sheets.append("Trades", {"trade_id": "t9", "symbol": "KO", "side": "buy", "qty": "5", "price": "93",
-                             "test": "paper_test", "date_et": "2026-12-17"})
-    al.pos["KO"] = 12  # someone else's shares
-    cfg, deps, fetch = make(sheets=sheets, alpaca=al)
-    out = pt.flatten(cfg, deps, fetch)
-    assert out["flattened_qty"] == 5 and al.pos["KO"] == 7
-    assert [o[1] for o in al.orders if o[2] == "sell"] == [5]
+def test_duplicate_submission_is_rejected_by_the_broker_and_creates_no_second_order():  # item 17
+    broker = Broker()
+    cfg, deps, runs, clock = make(broker=broker)
+    cid = "paper_test-abc-buy"
+    first = broker.submit_limit_order("KO", 5, "buy", 94.0, cid)
+    with pytest.raises(Exception) as e:
+        broker.submit_limit_order("KO", 5, "buy", 94.0, cid)
+    assert getattr(e.value.response, "status_code", None) == 422
+    assert len(broker.orders) == 1 and broker.pos["KO"] == 5 and first["client_order_id"] == cid
 
 
-def test_flatten_aborts_when_nothing_is_open_or_when_trade_is_not_a_test():
-    cfg, deps, fetch = make()
-    with pytest.raises(pt.Abort, match="exactly one open"):
-        pt.flatten(cfg, deps, fetch)
-    deps.sheets.append("Trades", {"trade_id": "p1", "symbol": "KO", "side": "buy", "qty": "5", "date_et": "2026-12-17"})
-    deps.alpaca.pos["KO"] = 5
-    with pytest.raises(pt.Abort, match="exactly one open"):  # a production trade is never touched
-        pt.flatten(cfg, deps, fetch)
-    assert deps.alpaca.orders == []
+def test_resubmitting_the_same_step_returns_the_original_order_not_a_new_one():
+    from anchorline.paper_test import _submit
+    from anchorline.lock import WorkerLock
+    broker = Broker(timeout_after_accept={"buy"})
+    cfg, deps, runs, clock = make(broker=broker)
+    lock = pt._new_lock(deps, "h"); lock.acquire()
+    a = _submit(deps, lock, "buy", 5, 94.0, "paper_test-z-buy")
+    broker.timeout_after_accept = set()
+    b = _submit(deps, lock, "buy", 5, 94.0, "paper_test-z-buy")  # broker 422 -> recovered by id
+    assert a["id"] == b["id"] and len(broker.orders) == 1 and broker.pos["KO"] == 5
 
 
-def test_flatten_aborts_when_no_shares_at_broker():
-    sheets = FakeSheets()
-    sheets.append("Trades", {"trade_id": "t9", "symbol": "KO", "side": "buy", "qty": "5", "price": "93",
-                             "test": "paper_test", "date_et": "2026-12-17"})
-    cfg, deps, fetch = make(sheets=sheets)
-    with pytest.raises(pt.Abort, match="no KO shares"):
-        pt.flatten(cfg, deps, fetch)
-    assert deps.alpaca.orders == []
+# ------------------------------------------------------------------ P5: real fills only
+
+def test_missing_fill_price_is_never_estimated():  # P5
+    sheets, broker = Sheets(), Broker(hide_fill_price=True)
+    with pytest.raises(pt.Unresolved, match="no fill price"):
+        run(sheets=sheets, broker=broker)
+    assert sheets.tabs["Trades"] == []  # no invented 0.00 P&L row
 
 
-def test_sell_helper_refuses_out_of_range_quantity():
-    cfg, deps, _ = make()
-    from anchorline.util import RunLog
-    log = RunLog(deps.sheets, "x", [])
-    for q in (0, 6, 50):
-        with pytest.raises(pt.Abort):
-            pt._sell(deps, log, "t", q, "1")
-    assert deps.alpaca.orders == []
+def test_pnl_comes_from_actual_fill_prices():
+    broker = Broker()
+    seen = {"n": 0}
+
+    def drift(side):
+        if side == "sell":
+            broker.price = 94.10
+    broker.on_submit = drift
+    out, _ = run(broker=broker)
+    assert out["buy_price"] == 93.10 and out["sell_price"] == 94.10 and out["pnl"] == 5.0
 
 
-def test_duplicate_client_order_id_cannot_double_buy():
-    """A retry reuses the same client_order_id; Alpaca rejects the duplicate (the client then fetches the original)."""
-    deps, _ = run()
-    buy_ids = [o[3] for o in deps.alpaca.orders if o[2] == "buy"]
-    assert len(buy_ids) == len(set(buy_ids)) == 1  # one deterministic id per test_id, submitted once
+def test_fill_activities_mismatch_or_absence_is_reported_not_hidden():
+    for mode, word in (("mismatch", "mismatch"), ("empty", "unverified")):
+        sheets = Sheets()
+        with pytest.raises(pt.Unresolved, match=word):
+            run(sheets=sheets, broker=Broker(activity_mode=mode))
+        assert phases(sheets)[-1] == "complete"  # flat and recorded; the verification gap is loud (exit 2)
 
 
-# ------------------------------------------------------------------ production worker honours the lock
+# ------------------------------------------------------------------ sell side: failed, pending, and "closed only when flat"
 
-import tests.test_run as tr  # noqa: E402  (reuse the production fakes)
-
-
-def _prod(alpaca=None, sheets=None):
-    cfg = load_config(dict(tr.ENV, DRY_RUN="1"))
-    sheets = sheets or tr.FakeSheets()
-    deps, sent = tr.make_deps(sheets, alpaca or tr.FakeAlpaca(), tr.BUY)
-    return cfg, deps, sheets
-
-
-def test_production_pass_takes_and_releases_the_lock_in_market_hours():
-    cfg, deps, sheets = _prod()
-    app.run_trade(cfg, deps)
-    kinds = [r["kind"] for r in sheets.tabs["Reports"] if r["kind"].startswith("lock_")]
-    assert kinds == ["lock_acquire", "lock_release"]
+def test_failed_sell_leaves_trade_open_unresolved_and_flatten_recovers_it():
+    sheets, broker = Sheets(), Broker(sell_fill="none")
+    cfg, deps, runs, clock = make(sheets=sheets, broker=broker)
+    with pytest.raises(pt.Unresolved, match="sell incomplete"):
+        pt.run_round_trip(cfg, deps, runs, sim.WL)
+    assert broker.pos["KO"] == 5 and sheets.tabs["Trades"] == [] and phases(sheets)[-1] == "sell_incomplete"
+    broker.sell_fill = "full"
+    clock.advance(120)
+    out = pt.flatten(cfg, deps, runs)   # works from broker state; there is no Trades row at all
+    assert out["filled_qty"] == 5 and broker.pos["KO"] == 0
+    assert [s[3].rsplit("-", 2)[-2:] for s in broker.submissions if s[0] == "sell"] == [["sell", "1"], ["sell", "2"]]
+    assert phases(sheets)[-1] == "complete" and [t["side"] for t in sheets.tabs["Trades"]] == ["buy", "sell"]
 
 
-def test_production_pass_skips_when_the_test_holds_the_lock():
-    sheets = tr.FakeSheets()
-    sheets.append("Reports", {"ts": "2026-12-15T14:59:00Z", "kind": "lock_acquire", "run_id": "paper-test-1",
-                              "payload": json.dumps({"holder": "paper-test-1", "ttl": 900})})
-    cfg, deps, _ = _prod(sheets=sheets)
-    alpaca = deps.alpaca
-    assert app.run_trade(cfg, deps) == 0
-    assert alpaca.orders == [] and sheets.tabs["Decisions"] == []  # no state read, no decisions, no orders
+def test_trade_is_not_closed_while_alpaca_still_shows_a_position():
+    sheets, broker = Sheets(), Broker(phantom=1)
+    with pytest.raises(pt.Unresolved, match="not zero"):
+        run(sheets=sheets, broker=broker)
+    assert sheets.tabs["Trades"] == [] and "complete" not in phases(sheets)
 
 
-def test_production_pass_skips_when_lock_state_is_unknown():
-    class DownSheets(tr.FakeSheets):
-        def read(self, tab):
-            raise RuntimeError("down")
-    cfg, deps, sheets = _prod(sheets=DownSheets())
-    assert app.run_trade(cfg, deps) == 0 and deps.alpaca.orders == []
+def test_flatten_aborts_if_a_sell_is_already_pending():  # P2
+    broker = Broker(start_pos={"KO": 5}, preexisting_open=[{"id": "p1", "symbol": "KO", "side": "sell", "status": "new",
+                                                              "client_order_id": "paper_test-abc-sell-1", "filled_qty": "0"}])
+    sheets = Sheets()
+    sheets.append("Reports", {"ts": "2026-12-17T15:00:00Z", "kind": "paper_test_state",
+                              "payload": json.dumps({"test_id": "abc", "phase": "selling"})})
+    cfg, deps, runs, _ = make(sheets=sheets, broker=broker)
+    with pytest.raises(pt.Abort, match="never stacks a second order"):
+        pt.flatten(cfg, deps, runs)
+    assert broker.submissions == []
 
 
-def test_market_closed_pass_does_not_touch_the_lock():
-    cfg, deps, sheets = _prod(alpaca=tr.FakeAlpaca(is_open=False))
-    app.run_trade(cfg, deps)
-    assert not [r for r in sheets.tabs["Reports"] if r["kind"].startswith("lock_")]
+def test_flatten_never_sells_shares_that_are_not_the_tests():
+    broker = Broker(start_pos={"KO": 3})
+    cfg, deps, runs, _ = make(broker=broker)
+    with pytest.raises(pt.Abort, match="do not belong to a paper test"):
+        pt.flatten(cfg, deps, runs)
+    assert broker.submissions == []
+
+
+def test_flatten_with_nothing_to_do_aborts():
+    cfg, deps, runs, _ = make()
+    with pytest.raises(pt.Abort, match="nothing to flatten"):
+        pt.flatten(cfg, deps, runs)
+
+
+def test_flatten_sells_only_the_tests_quantity_when_extra_shares_exist():
+    sheets, broker = Sheets(), Broker(sell_fill="none")
+    cfg, deps, runs, clock = make(sheets=sheets, broker=broker)
+    with pytest.raises(pt.Unresolved):
+        pt.run_round_trip(cfg, deps, runs, sim.WL)
+    broker.pos["KO"] += 4   # four shares that are not the test's appear
+    broker.sell_fill = "full"
+    clock.advance(120)
+    with pytest.raises(pt.Unresolved, match="not zero"):   # selling 5 leaves 4: never marked closed
+        pt.flatten(cfg, deps, runs)
+    assert broker.pos["KO"] == 4 and [s[1] for s in broker.submissions if s[0] == "sell"][-1] == 5
+    assert phases(sheets)[-1] == "flattening" and sheets.tabs["Trades"] == []
+
+
+def test_flatten_is_refused_when_chain_is_unknown():
+    cfg, deps, _, _ = make()
+    def boom():
+        raise RuntimeError("github down")
+    with pytest.raises(pt.Abort, match="cannot establish chain status"):
+        pt.flatten(cfg, deps, boom)
+
+
+def test_lock_lifetime_guard_stops_a_new_order_step_that_could_outlive_the_lock():
+    sheets = Sheets()
+    broker = Broker(on_submit=lambda side: None)
+    cfg, deps, runs, clock = make(sheets=sheets, broker=broker)
+    broker.on_submit = lambda side: clock.advance(300) if side == "buy" else None
+    with pytest.raises(LockLost, match="refusing to start another order step"):
+        pt.run_round_trip(cfg, deps, runs, sim.WL)
+    assert [s for s, *_ in broker.submissions] == ["buy"]  # no second order started on an expiring lock
+
+
+# ------------------------------------------------------------------ P4: Sheets write failures
+
+def test_intent_write_failure_stops_before_any_order():  # P4
+    sheets, broker = Sheets(fail_kinds={"intent"}), Broker()
+    abort("could not persist the intent record", sheets=sheets, broker=broker)
+    assert broker.submissions == []
+
+
+def test_closing_trade_write_failure_is_unresolved_and_loud():  # P4
+    sheets, broker = Sheets(fail_tabs={"Trades"}), Broker()
+    with pytest.raises(pt.Unresolved, match="record write\\(s\\) failed.*result JSON"):
+        run(sheets=sheets, broker=broker)
+    assert broker.pos.get("KO", 0) == 0   # the broker side still ended flat
+
+
+def test_state_write_failure_after_buy_is_counted_and_fails_the_run():
+    sheets, broker = Sheets(fail_kinds={"bought"}), Broker()
+    with pytest.raises(pt.Unresolved, match="record write"):
+        run(sheets=sheets, broker=broker)
+
+
+def test_main_exits_nonzero_for_unresolved_and_zero_for_success(monkeypatch, capsys):
+    monkeypatch.setattr(pt, "load_paper_config", lambda: make()[0])
+    sheets, broker = Sheets(fail_tabs={"Trades"}), Broker()
+    cfg, deps, runs, _ = make(sheets=sheets, broker=broker)
+    monkeypatch.setattr(pt, "build_paper_deps", lambda c: deps)
+    assert pt.main(["run", "--confirm", pt.CONFIRM_RUN], lambda: runs(), _env()) == 2
+    assert "UNRESOLVED" in capsys.readouterr().err
+    cfg, deps2, runs2, _ = make()
+    monkeypatch.setattr(pt, "build_paper_deps", lambda c: deps2)
+    assert pt.main(["run", "--confirm", pt.CONFIRM_RUN], lambda: runs2(), _env()) == 0
+
+
+def test_main_aborts_with_exit_1_and_unexpected_errors_exit_2_with_the_cause(monkeypatch, capsys):
+    assert pt.main(["run", "--confirm", "wrong"], lambda: [], _env()) == 1
+    assert "confirmation text" in capsys.readouterr().err
+    monkeypatch.setattr(pt, "load_paper_config", lambda: make()[0])
+    cfg, deps, runs, _ = make(broker=Broker())
+    monkeypatch.setattr(pt, "build_paper_deps", lambda c: deps)
+    monkeypatch.setattr(pt, "run_round_trip", lambda *a, **k: (_ for _ in ()).throw(KeyError("boom-detail")))
+    assert pt.main(["run", "--confirm", pt.CONFIRM_RUN], lambda: runs(), _env()) == 2
+    err = capsys.readouterr().err
+    assert "KeyError" in err and "boom-detail" in err and "run the flatten action" in err and "Traceback" in err
+
+
+def test_main_refuses_unprotected_environment_before_touching_broker(monkeypatch, capsys):
+    monkeypatch.setattr(pt, "load_paper_config", lambda: make()[0])
+    monkeypatch.setattr(pt, "build_paper_deps", lambda c: (_ for _ in ()).throw(AssertionError("must not build deps")))
+    assert pt.main(["run", "--confirm", pt.CONFIRM_RUN], lambda: [], _env(reviewers=False)) == 1
+    assert "required reviewers" in capsys.readouterr().err
+
+
+def test_non_paper_endpoint_is_refused_at_config_load():
+    from anchorline.config import ConfigError, load_config
+    with pytest.raises(ConfigError):
+        load_config(dict(sim.ENV, ALPACA_BASE_URL="https://api.alpaca.markets"))

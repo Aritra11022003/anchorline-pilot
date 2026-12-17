@@ -3,7 +3,9 @@ name: paper-test
 # Controlled Alpaca PAPER order test (KO, at most 5 shares, at most $600). Manual only.
 # Gated twice: the `paper-order-test` GitHub Environment must require a human reviewer, and the typed
 # confirmation must match exactly. It never reads or writes the DRY_RUN repository variable; the production
-# trade chain keeps running with vars.DRY_RUN.
+# trade chain keeps running with vars.DRY_RUN. The harness refuses to run unless the `paper-order-test` Environment has
+# required reviewers and a main-only deployment policy, and only from refs/heads/main. See docs/paper-order-test.md.
+# No model or mail credentials are passed: the test sends no email and calls no model.
 on:
   workflow_dispatch:
     inputs:
@@ -45,6 +47,7 @@ jobs:
           ACTION: ${{ inputs.action }}
           CONFIRM: ${{ inputs.confirm }}
           ANCHORLINE_PAPER_TEST: "1"
+          # GITHUB_REF, GITHUB_RUN_ID, GITHUB_REPOSITORY are provided by Actions
           DRY_RUN: "0" # this process only; the repository variable is never touched
           GITHUB_TOKEN: ${{ github.token }}
           APPS_SCRIPT_URL: ${{ secrets.APPS_SCRIPT_URL }}
@@ -52,9 +55,5 @@ jobs:
           ALPACA_KEY_ID: ${{ secrets.ALPACA_KEY_ID }}
           ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
           ALPACA_BASE_URL: https://paper-api.alpaca.markets
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
-          MAIL_ADDRESS: ${{ secrets.MAIL_ADDRESS }}
-          MAIL_APP_PASSWORD: ${{ secrets.MAIL_APP_PASSWORD }}
           REPORT_TO: squad_1@pg27.mesaschool.co
           COMMAND_FROM: squad_1@pg27.mesaschool.co

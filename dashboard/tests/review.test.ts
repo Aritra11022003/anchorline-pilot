@@ -116,9 +116,10 @@ test("worker lock rows never appear in the activity timeline; a paper-order test
   const t: Tabs = { ...tabs, reports: [
     { ts: "2026-12-16T15:00:00Z", kind: "lock_acquire", run_id: "trade-a", message: "worker lock requested by trade-a", level: "info", payload: "{}" },
     { ts: "2026-12-16T15:01:00Z", kind: "lock_release", run_id: "trade-a", message: "worker lock released by trade-a", level: "info", payload: "{}" },
+    { ts: "2026-12-16T15:01:30Z", kind: "paper_test_state", run_id: "x", message: "intent", level: "info", payload: "{}" },
     { ts: "2026-12-16T15:02:00Z", kind: "paper_test", run_id: "x", message: "KO round trip complete: 5 shares, pnl 5.00", level: "info", payload: "{}" },
   ] };
   const a = analyze(t, NOW);
-  assert.ok(!a.timeline.some((e) => String(e.kind).startsWith("lock_")));
+  assert.ok(!a.timeline.some((e) => String(e.kind).startsWith("lock_") || e.kind === "paper_test_state"));
   assert.ok(a.timeline.some((e) => e.kind === "paper_test" && /Controlled paper-order test/.test(e.text)));
 });
